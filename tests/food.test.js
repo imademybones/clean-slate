@@ -14,8 +14,8 @@ after(async () => { await browser.close(); srv.server.close(); });
 const log = () => page.evaluate(() => JSON.parse(localStorage.cleanslate_food_log || '[]'));
 const lib = () => page.evaluate(() => JSON.parse(localStorage.cleanslate_food_lib));
 
-test('fresh install: schema 2, breakfast seeded, Home shows the food card', async () => {
-  assert.equal(await page.evaluate(() => localStorage.cleanslate_schema), '2');
+test('fresh install: schema 3, breakfast seeded, Home shows the food card', async () => {
+  assert.equal(await page.evaluate(() => localStorage.cleanslate_schema), '3');
   const l = await lib();
   assert.equal(l.foods.length, 6);
   assert.equal(l.meals[0].name, 'Usual breakfast');
@@ -27,7 +27,7 @@ test('an existing v10 phone keeps its data and gets the seed once', async () => 
   const q = await h.newPage(browser, srv.url, null, { programme: 'rs', seed: {
     cleanslate_schema: '1', cleanslate_weights: JSON.stringify([{ date: '2026-11-01', kg: 80 }])
   } });
-  assert.equal(await q.evaluate(() => localStorage.cleanslate_schema), '2');
+  assert.equal(await q.evaluate(() => localStorage.cleanslate_schema), '3');
   assert.equal(await q.evaluate(() => JSON.parse(localStorage.cleanslate_weights)[0].kg), 80);
   await q.evaluate(() => { const l = JSON.parse(localStorage.cleanslate_food_lib); l.foods = []; localStorage.cleanslate_food_lib = JSON.stringify(l); });
   await q.reload(); await q.waitForSelector('.today-card');

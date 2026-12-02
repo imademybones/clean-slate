@@ -456,6 +456,9 @@ textarea { resize:vertical; }
 //     Energy can be typed in kJ (converted to kcal, 4.184 kJ = 1 kcal).
 //     Daily steps, entered by hand on Home or in Progress (14-day chart,
 //     7-day average), backed up with weigh-ins.
+//     5×5 Restart (active by default): Workout A / B on Thu · Sat · Tue,
+//     editable workouts, schedule and weights, squat → leg press option,
+//     repeat-on-miss and −10 % after two misses. Backed up to Airtable.
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = 'https://gym-tracker.stephen-nolan85.workers.dev';
 const CACHE_KEY = 'cleanslate_v3_cache';
@@ -620,6 +623,9 @@ function render() {
   stopTimerUI();
   if (view === 'home') app.innerHTML = vHome();
   else if (view === 'rsSession') app.innerHTML = vRSSession();
+  else if (view === 'fxSession') app.innerHTML = vFXSession();
+  else if (view === 'fxEditWorkout') app.innerHTML = vFXEditWorkout();
+  else if (view === 'fxEditExercise') app.innerHTML = vFXEditExercise();
   else if (view === 'runTimer') app.innerHTML = vRunTimer();
   else if (view === 'runLog') app.innerHTML = vRunLog();
   else if (view === 'week') app.innerHTML = vWeek();
@@ -645,6 +651,7 @@ function render() {
 
 // ═══ HOME ══════════════════════════════════════════════════
 function vHome() {
+  if (fxActive()) return vHomeFX();
   if (rsActive()) return vHomeRS();
   if (rpActive()) return vHomeRP();
   const today = new Date().getDay();
@@ -1103,7 +1110,7 @@ async function loadHistory() {
 }
 
 function vHistory() {
-  const sess = (DB.sessions || []).filter(function(r){ return !rpParseRemote(r) && !bkParse(r); }).concat(rpHistoryRecords()).concat(rsHistoryRecords()).concat(runHistoryRecords()).sort(function(a,b){ return (b.fields.Date||'').localeCompare(a.fields.Date||''); });
+  const sess = (DB.sessions || []).filter(function(r){ return !rpParseRemote(r) && !bkParse(r); }).concat(rpHistoryRecords()).concat(rsHistoryRecords()).concat(fxHistoryRecords()).concat(runHistoryRecords()).sort(function(a,b){ return (b.fields.Date||'').localeCompare(a.fields.Date||''); });
   if (!sess.length) return '<div class="top-bar"><div class="top-label">History</div></div>' +
     '<div class="empty-note">No sessions yet.<br>Your first completed workout will land here.</div>';
 
@@ -1120,9 +1127,10 @@ function vHistory() {
     const rows = groups[mk].map(function(s) {
       const f = s.fields;
       const w = wo(f.WorkoutId);
-      const col = s.rp || s.rs ? 'var(--accent)' : s.run ? 'var(--cardio)' : (w ? (w.fields.Color || '#888') : '#888');
+      const col = s.fx ? fxColor(s.fx) : s.rp || s.rs ? 'var(--accent)' : s.run ? 'var(--cardio)' : (w ? (w.fields.Color || '#888') : '#888');
       let body = '';
-      if (s.rp) body = rpHistBody(s.rp);
+      if (s.fx) body = fxHistBody(s.fx);
+      else if (s.rp) body = rpHistBody(s.rp);
       else if (s.rs) body = rsHistBody(s.rs);
       else if (s.run) body = runHistBody(s.run);
       else try {
@@ -1171,7 +1179,8 @@ function vManage() {
       '<button class="icon-btn' + (swapArmedDay === i ? ' is-armed' : '') + '" onclick="tapSwap(' + i + ')">⇄</button></div>';
   }).join('');
 
-  const progs = [{ id: RS_ID, name: RS_PROGRAM.name, sub: 'Gym A · B · C around the 800 m run plan · stored on this phone' },
+  const progs = [{ id: FX_ID, name: '5×5 Restart', sub: 'Workout A / B · Thu · Sat · Tue · backed up to Airtable' },
+    { id: RS_ID, name: RS_PROGRAM.name, sub: 'Gym A · B · C around the 800 m run plan · stored on this phone' },
     { id: RP_ID, name: RP_PROGRAM.name, sub: '3 sessions · A → B → C · backed up to Airtable' },
     { id: PPL_ID, name: 'PPL split', sub: 'Weekly schedule · synced with Airtable' }].map(function(p) {
     const on = RP.activeProgram === p.id;
@@ -1183,9 +1192,10 @@ function vManage() {
 
   return '<div class="top-bar"><div class="top-label">Manage</div></div><div class="pad">' +
     '<div class="section-head">Programme</div>' + progs + rpPositionHtml() + rsSettingsHtml() +
+    (fxActive() ? fxManageHtml() :
     '<div class="section-head" style="margin-top:26px">PPL workouts</div>' + rows +
     '<button class="add-btn" onclick="nav(\'editWorkout\',{id:null})">+ Add workout</button>' +
-    '<div class="section-head" style="margin-top:26px">Weekly schedule</div>' + schedRows +
+    '<div class="section-head" style="margin-top:26px">Weekly schedule</div>' + schedRows) +
     '<div class="section-head" style="margin-top:26px">Backup</div>' + backupHtml() +
     '<div class="section-head" style="margin-top:26px">Data</div>' +
     '<button class="add-btn" onclick="hardRefresh()">↻ Refresh from Airtable</button>' +
@@ -1495,7 +1505,7 @@ const RP_PROGRAM = {
 // order on load (and after an import), before any state is read. Each one
 // must leave existing logs readable – add keys, never drop them.
 const SCHEMA_KEY = 'cleanslate_schema';
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const PREMIGRATION_KEY = 'cleanslate_premigration_v9';
 const RS_ID = 'run-strength';
 const RS_STATE_KEY = 'cleanslate_rs_state';
@@ -1507,6 +1517,8 @@ const RUN_LIVE_KEY = 'cleanslate_run_live';
 const BENCH_KEY = 'cleanslate_benchmarks';
 const WEIGHT_KEY = 'cleanslate_weights';
 const RUN_PLAN_START = '2026-10-26';
+const FX_ID = '5x5-restart';
+const FX_STATE_KEY = 'cleanslate_fx_state';
 
 function appKeys() {
   const out = [];
@@ -1529,6 +1541,13 @@ const MIGRATIONS = {
   2: function() {
     if (!localStorage.getItem('cleanslate_food_lib')) localStorage.setItem('cleanslate_food_lib', JSON.stringify(foodSeed()));
     if (!localStorage.getItem('cleanslate_food_targets')) localStorage.setItem('cleanslate_food_targets', JSON.stringify({ kcal: 2100, protein: 160, carbs: 230, fat: 60 }));
+  },
+  // v11 → 5×5 Restart: make it the active programme. Every other programme
+  // keeps its state and logs; 5×5's own state is created on its first save.
+  3: function() {
+    const st = loadJSON(RP_STATE_KEY) || {};
+    st.activeProgram = FX_ID;
+    localStorage.setItem(RP_STATE_KEY, JSON.stringify(st));
   }
 };
 function runMigrations() {
@@ -2202,7 +2221,7 @@ function rpBonusHtml(week) {
 function setProgramme(id) {
   RP.activeProgram = id;
   rpSave();
-  toast((id === RS_ID ? 'Run-Strength' : id === RP_ID ? 'RP Recomp' : 'PPL') + ' is now active');
+  toast((id === FX_ID ? '5×5 Restart' : id === RS_ID ? 'Run-Strength' : id === RP_ID ? 'RP Recomp' : 'PPL') + ' is now active');
   render();
 }
 
@@ -2753,6 +2772,7 @@ function runCardHtml(d) {
 // ═══ WEEK VIEW ═════════════════════════════════════════════
 let swapArmedSlot = null;   // day index armed for a swap (current week only)
 function vWeek() {
+  if (fxActive()) return vWeekFX();
   const today = todayKey(), cur = mondayOf(today);
   const off = ctx.off || 0, ws = addDays(cur, 7 * off), pw = planWeekFor(ws);
   const isCur = off === 0;
@@ -3480,11 +3500,11 @@ function vProgress() {
     return '<div class="phase-card' + (unlocked ? ' open' : ' locked') + '" id="phase-' + p.id + '"><div class="phase-h"><span>' + esc(p.name) + '</span><span class="phase-lock">' + (unlocked ? 'Unlocked' : '🔒 Locked') + '</span></div>' +
       '<div class="phase-g">' + esc(p.gate) + '</div>' + (unlocked ? '<div class="phase-g" style="color:var(--accent)">Phase 1 gate passed – add the Phase 2 weeks when you\'re ready.</div>' : '') + '</div>';
   }).join('');
-  return '<div class="top-bar"><div class="top-label">Progress</div></div><div class="pad">' +
+  return '<div class="top-bar"><div class="top-label">Progress</div></div><div class="pad">' + (fxActive() ? fxProgressHtml() :
     '<div class="section-head">Phases</div>' +
     '<div class="phase-card current" id="phase-1"><div class="phase-h"><span>' + esc(RUN_PHASES[0].name) + '</span><span class="phase-lock" style="color:var(--cardio)">Current</span></div>' +
     '<div class="phase-g" id="cp-dates">Checkpoints: ' + cps.map(function(c){ return '<b class="cp-text">' + (c.date ? fmtDay(c.date) : '–') + '</b> ' + esc(c.label); }).join(' · ') + '</div>' +
-    '<div class="gate-list">' + gateHtml + '</div></div>' + phaseCards +
+    '<div class="gate-list">' + gateHtml + '</div></div>' + phaseCards) +
     '<div class="section-head" style="margin-top:26px">Benchmarks</div>' + benchHtml() +
     '<div class="section-head" style="margin-top:26px">Body weight</div>' + weightHtml() +
     '<div class="section-head" style="margin-top:26px" id="steps">Steps</div>' + stepsHtml() + '<div style="height:20px"></div></div>';
@@ -4150,11 +4170,12 @@ function bkDelAt() {
 }
 function bkParse(rec) {
   const L = rec && rec.fields && rec.fields.Log;
-  if (!L || !/"(rs|run|body|food|foodlib)"/.test(L)) return null;
+  if (!L || !/"(rs|run|fx|body|food|foodlib)"/.test(L)) return null;
   try {
     const o = JSON.parse(L);
     if (o && o.rs && o.rs.id) return { kind: 'rs', log: o.rs, recId: rec.id };
     if (o && o.run && o.run.id) return { kind: 'run', log: o.run, recId: rec.id };
+    if (o && o.fx && o.fx.id) return { kind: 'fx', log: o.fx, recId: rec.id };
     if (o && o.body) return { kind: 'body', body: o.body, recId: rec.id };
     if (o && o.food && o.food.date) return { kind: 'food', food: o.food, recId: rec.id };
     if (o && o.foodlib) return { kind: 'foodlib', foodlib: o.foodlib, recId: rec.id };
@@ -4163,6 +4184,7 @@ function bkParse(rec) {
 }
 function bkFields(kind, l) {
   if (kind === 'rs') return { Date: l.date, WorkoutName: 'Gym ' + l.session + ' · ' + (RS_SESSION_NAMES[l.session] || ''), Kind: 'lift', Log: JSON.stringify({ rs: l }) };
+  if (kind === 'fx') return { Date: l.date, WorkoutName: '5×5 · ' + l.workoutName + ' · #' + l.n, Kind: 'lift', Log: JSON.stringify({ fx: l }) };
   return { Date: l.date, WorkoutName: (SLOT_INFO[l.slot] ? SLOT_INFO[l.slot].label : 'Run') + ' · Week ' + l.planWeek, Kind: 'cardio', Log: JSON.stringify({ run: l }) };
 }
 function byDateId(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id; }
@@ -4174,9 +4196,9 @@ async function bkSync(remote) {
   const deleted = bkDeleted();
   let sent = loadJSON(BK_SENT_KEY) || [], restored = 0;
   const remoteKeys = [];
-  for (const kind of ['rs', 'run']) {
+  for (const kind of ['rs', 'run', 'fx']) {
     const key = function(id){ return kind + ':' + id; };
-    const storeKey = kind === 'rs' ? RS_LOGS_KEY : RUN_LOGS_KEY;
+    const storeKey = kind === 'rs' ? RS_LOGS_KEY : kind === 'fx' ? FX_LOGS_KEY : RUN_LOGS_KEY;
     const all = parsed.filter(function(r){ return r.kind === kind; });
     // deleted on this phone: remove the Airtable copy too
     for (const r of all.filter(function(r){ return deleted.indexOf(key(r.log.id)) >= 0; })) {
@@ -4223,6 +4245,7 @@ async function bkSync(remote) {
     rb.benchmarks = rb.benchmarks.concat(r.body.benchmarks || []);
     if (r.body.runState && !rb.runState) rb.runState = r.body.runState;
     if (r.body.rsState && !rb.rsState) rb.rsState = r.body.rsState;
+    if (r.body.fxState && (!rb.fxState || (r.body.fxState.at || 0) > (rb.fxState.at || 0))) rb.fxState = r.body.fxState;
   });
   const wAt = function(w){ return w.at || 0; }, bAt = function(b){ return b.at || 0; };
   const dead = function(k, at){ return k in delAt && delAt[k] >= at; };
@@ -4264,11 +4287,14 @@ async function bkSync(remote) {
   // a phone with no plan history of its own takes Airtable's
   if (rb.runState && bkRunStateIsDefault(runState())) { runStateSave(rb.runState); if (!bkRunStateIsDefault(runState())) restored++; }
   if (rb.rsState && !localStorage.getItem(RS_STATE_KEY)) { RS = Object.assign(rsDefaultState(), rb.rsState); rsSave(); }
+  // 5×5 settings (weights, schedule, workouts): the newer save wins
+  const fxLocal = loadJSON(FX_STATE_KEY);
+  if (rb.fxState && Array.isArray(rb.fxState.workouts) && (!fxLocal || (rb.fxState.at || 0) > (fxLocal.at || 0))) { localStorage.setItem(FX_STATE_KEY, JSON.stringify(rb.fxState)); restored++; }
   const deletedAt = {};
   Object.keys(delAt).sort().forEach(function(k){ deletedAt[k] = delAt[k]; });
-  const body = { weights: weighIns(), benchmarks: benchmarks(), runState: runState(), rsState: loadJSON(RS_STATE_KEY) || undefined, steps: stepsLog(), deletedAt: deletedAt };
+  const body = { weights: weighIns(), benchmarks: benchmarks(), runState: runState(), rsState: loadJSON(RS_STATE_KEY) || undefined, fxState: loadJSON(FX_STATE_KEY) || undefined, steps: stepsLog(), deletedAt: deletedAt };
   const same = bodies.length === 1 && JSON.stringify(bodies[0].body) === JSON.stringify(body);
-  const empty = !body.weights.length && !body.benchmarks.length && !body.steps.length && !Object.keys(body.deletedAt).length && bkRunStateIsDefault(body.runState) && !body.rsState;
+  const empty = !body.weights.length && !body.benchmarks.length && !body.steps.length && !Object.keys(body.deletedAt).length && bkRunStateIsDefault(body.runState) && !body.rsState && !body.fxState;
   if (!same && !(empty && !bodies.length)) {
     const fields = { Date: todayKey(), WorkoutName: 'Weigh-ins, steps, benchmarks & plan', Log: JSON.stringify({ body: body }) };
     if (bodies.length) {
@@ -4379,7 +4405,7 @@ async function bkFoodSync(parsed, deleted) {
 // after any save or delete: sync in the background
 function bkSoon() { setTimeout(function(){ rpSync(); }, 0); }
 function bkStatus() {
-  const n = rsLogs().length + runLogs().length, last = localStorage.getItem(BK_LAST_KEY);
+  const n = rsLogs().length + runLogs().length + fxLogs().length, last = localStorage.getItem(BK_LAST_KEY);
   const pending = (loadJSON(BK_SENT_KEY) || []).length + JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]').length;
   const days = {}; foodLog().forEach(function(e){ days[e.date] = 1; });
   const fd = Object.keys(days).length;
@@ -4444,6 +4470,748 @@ function importData(input) {
   r.readAsText(f);
 }
 
+// ═══ 5×5 RESTART ═══════════════════════════════════════════
+// A localStorage programme like Run-Strength, but its workouts and weekly
+// schedule are data the user edits in Manage (like PPL's). Workouts rotate
+// A → B → A … on the training days (Thu · Sat · Tue), never closer than 48 h;
+// a missed day never skips a workout – the rotation only moves on a log.
+// Weights are replayed from the starting weights, manual changes and the
+// logs, so editing a weight or deleting a session recalculates every future
+// session. Exercises with the same name share their weight (the squat in A
+// and B is one lift). Rule per lift: every set done at the target reps →
+// +increment (nextStep, as PPL); otherwise repeat the weight; two misses in a
+// row → −10 % and build back up. Later block (parked): 800 m running, sub-2:00.
+const FX_LOGS_KEY = 'cleanslate_fx_logs';
+const FX_LIVE_KEY = 'cleanslate_fx_live';
+const FX_BLOCK = 24;   // 8 weeks × 3 sessions, then keep the rotation going
+const FX_WARMUP = '5 min easy bike or walk, then 2–3 lighter sets of the first lift before the work sets';
+const FX_LP = 'leg-press';
+function fxSlug(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+function fxEx(id, name, muscle, o) {
+  return Object.assign({ id: id, name: name, muscle: muscle, superset: '', sets: 5, repMin: 5, repMax: 5, increment: 2.5, unit: 'kg', rest: 180, restLight: 90, lightBelow: 60, note: '' }, o);
+}
+function fxDefaultState() {
+  const squat = function(id) { return fxEx(id, 'Squat', 'Legs', { legPress: true, note: 'Sit back and down to at least parallel, knees over toes, chest up. Switch to leg press any time form, knees/back or confidence say so.' }); };
+  return { start: '2026-12-03', days: [1, 3, 5], legPressAt: 80, legPressInc: 5, swap: 'squat',
+    base: { squat: 40, 'bench-press': 30, 'barbell-row': 30, 'overhead-press': 20, deadlift: 60 }, adjust: [],
+    workouts: [
+      { id: 'A', name: 'Workout A', duration: 45, subtitle: 'Squat · Bench Press · Barbell Row', color: '#e8ff47', warmupMins: 5, warmupDesc: FX_WARMUP,
+        description: '5 × 5 on all three lifts.', exercises: [
+          squat('a-squat'),
+          fxEx('a-bench', 'Bench Press', 'Chest', { lightBelow: 50, note: 'Shoulder blades back, feet planted, bar to mid-chest and press.' }),
+          fxEx('a-row', 'Barbell Row', 'Back', { lightBelow: 50, note: 'Hinge to about 45°, flat back, pull to the lower ribs – no jerking.' })
+        ]},
+      { id: 'B', name: 'Workout B', duration: 45, subtitle: 'Squat · Overhead Press · Deadlift', color: '#47b8ff', warmupMins: 5, warmupDesc: FX_WARMUP,
+        description: '5 × 5 squat and press, one heavy set of 5 deadlifts.', exercises: [
+          squat('b-squat'),
+          fxEx('b-ohp', 'Overhead Press', 'Shoulders', { lightBelow: 35, note: 'Ribs down, glutes tight, press straight up and move your head through.' }),
+          fxEx('b-deadlift', 'Deadlift', 'Back · Legs', { sets: 1, increment: 5, rest: 180, restLight: 120, lightBelow: 90, note: 'Bar over mid-foot, flat back, push the floor away. One set of 5.' })
+        ]}
+    ] };
+}
+function fxState() {
+  const s = loadJSON(FX_STATE_KEY), out = Object.assign(fxDefaultState(), s && typeof s === 'object' ? s : {});
+  if (!Array.isArray(out.workouts)) out.workouts = fxDefaultState().workouts;
+  if (!Array.isArray(out.days)) out.days = [1, 3, 5];
+  if (!Array.isArray(out.adjust)) out.adjust = [];
+  return out;
+}
+function fxSave(st) { st.at = Date.now(); localStorage.setItem(FX_STATE_KEY, JSON.stringify(st)); bkSoon(); }
+function fxLogs() { return (loadJSON(FX_LOGS_KEY) || []).slice().sort(function(a, b){ return a.id - b.id; }); }
+function fxActive() { return RP.activeProgram === FX_ID; }
+let fxLive = loadJSON(FX_LIVE_KEY);
+function fxLiveSave() { if (fxLive) localStorage.setItem(FX_LIVE_KEY, JSON.stringify(fxLive)); else localStorage.removeItem(FX_LIVE_KEY); }
+function fxWorkout(st, id) { return st.workouts.find(function(w){ return w.id === id; }); }
+function fxColor(l) { const w = fxWorkout(fxState(), l.workout); return (w && w.color) || 'var(--accent)'; }
+function fxRound(x) { return round2(Math.round(x / 2.5) * 2.5); }
+// the exercise as done: the squat slot can be done as leg press (its own lift)
+function fxEff(ex, variant, st) {
+  if (ex.legPress && variant === 'legpress') return Object.assign({}, ex, { name: 'Leg Press', lift: FX_LP, variant: 'legpress', increment: parseFloat(st.legPressInc) || 5, lightBelow: 0,
+    note: 'Same slot, 5 × 5. Start at a weight you can do for 5 × 5 with 1–2 reps in reserve – the squat weight doesn\'t carry over.' });
+  return Object.assign({}, ex, { lift: fxSlug(ex.name), variant: ex.legPress ? 'squat' : null });
+}
+function fxRest(e, w) { return w != null && e.lightBelow && w < e.lightBelow ? (e.restLight || 90) : (e.rest || 180); }
+function fxRepLabel(e, target) { return e.repMin === e.repMax ? String(e.repMin) : (target || e.repMin) + ' (' + e.repMin + '–' + e.repMax + ')'; }
+function fxNum(v) { const n = parseFloat(v); return isNaN(n) ? null : n; }
+
+// ── progression: replay starting weights, manual changes and logs ──
+function fxApply(lifts, e) {
+  const cur = lifts[e.lift] || { weight: null, fails: 0, target: null };
+  const done = e.skipped ? [] : e.sets.filter(function(s){ return s.done && s.weight != null && s.reps != null; });
+  if (!done.length) return { result: 'skipped', weight: cur.weight };
+  const lifted = Math.min.apply(null, done.map(function(s){ return s.weight; }));
+  const target = Math.min(Math.max(cur.target || e.repMin, e.repMin), e.repMax);
+  const all = done.length === e.sets.length;
+  const minReps = all ? Math.min.apply(null, done.map(function(s){ return s.reps; })) : 0;
+  const ns = nextStep({ TargetReps: target, RepMin: e.repMin, RepMax: e.repMax, Weight: lifted, Increment: e.inc }, minReps);
+  let out;
+  if (ns.kind !== 'hold') out = { weight: ns.wt, fails: 0, target: ns.reps, result: ns.kind === 'wup' ? 'up' : 'rep' };
+  else if ((cur.fails || 0) + 1 >= 2) out = { weight: fxRound(lifted * 0.9), fails: 0, target: e.repMin, result: 'drop' };
+  else out = { weight: lifted, fails: (cur.fails || 0) + 1, target: target, result: 'hold' };
+  out.lifted = lifted;
+  lifts[e.lift] = { weight: out.weight, fails: out.fails, target: out.target };
+  return out;
+}
+function fxReplay(st, logs) {
+  st = st || fxState(); logs = logs || fxLogs();
+  const lifts = {}, results = {};
+  Object.keys(st.base).forEach(function(k){ if (st.base[k] != null) lifts[k] = { weight: st.base[k], fails: 0, target: null }; });
+  const evs = logs.map(function(l){ return { t: l.id, log: l }; }).concat((st.adjust || []).map(function(a){ return { t: a.at, adj: a }; }))
+    .sort(function(a, b){ return a.t - b.t || (a.adj ? 1 : -1); });
+  evs.forEach(function(ev) {
+    if (ev.adj) { lifts[ev.adj.lift] = { weight: ev.adj.weight, fails: 0, target: null }; return; }
+    results[ev.log.id] = ev.log.exercises.map(function(e){ return fxApply(lifts, e); });
+  });
+  return { lifts: lifts, results: results };
+}
+function fxWeightOf(lift, lifts) { const l = (lifts || fxReplay().lifts)[lift]; return l ? l.weight : null; }
+// set a lift's next weight: the starting weight until it's been logged, then a dated change
+function fxSetWeight(st, lift, w) {
+  if (w == null || isNaN(w) || w < 0) return false;
+  const logs = fxLogs();
+  if (fxWeightOf(lift, fxReplay(st, logs).lifts) === w) return false;
+  if (logs.some(function(l){ return l.exercises.some(function(e){ return e.lift === lift; }); })) st.adjust.push({ lift: lift, weight: w, at: Date.now() });
+  else st.base[lift] = w;
+  return true;
+}
+
+// ── schedule: next sessions from today ─────────────────────
+function fxNextIdx(st, lastWorkout) {
+  if (!lastWorkout) return 0;
+  const i = st.workouts.findIndex(function(w){ return w.id === lastWorkout; });
+  return i < 0 ? 0 : (i + 1) % st.workouts.length;
+}
+function fxLastDate(logs) { return logs.reduce(function(m, l){ return l.date > m ? l.date : m; }, ''); }
+function fxSessionEx(w, sim, st) {
+  return w.exercises.map(function(ex) {
+    const e = fxEff(ex, ex.legPress ? st.swap : null, st);
+    const sq = ex.legPress ? sim[fxSlug(ex.name)] : null;
+    return { ex: ex, e: e, weight: sim[e.lift] == null ? null : sim[e.lift], lpOption: !!ex.legPress && sq != null && sq >= st.legPressAt };
+  });
+}
+function fxPlan(until) {
+  const st = fxState(), logs = fxLogs(), today = todayKey(), out = [];
+  if (!st.workouts.length || !st.days.length) return out;
+  const lifts = fxReplay(st, logs).lifts, sim = {};
+  Object.keys(lifts).forEach(function(k){ sim[k] = lifts[k].weight; });
+  let last = logs.length ? logs[logs.length - 1].workout : null, n = logs.length + 1;
+  let d = st.start > today ? st.start : today;
+  const lastDate = fxLastDate(logs);
+  if (lastDate && addDays(lastDate, 2) > d) d = addDays(lastDate, 2);
+  if (fxLive) {   // the session in progress is the next one
+    last = fxLive.workout; n++;
+    if (addDays(fxLive.date, 2) > d) d = addDays(fxLive.date, 2);
+    fxLive.def.exercises.forEach(function(ex) {
+      const e = fxEff(ex, fxLive.ex[ex.id] && fxLive.ex[ex.id].variant, st);
+      if (sim[e.lift] != null && !(fxLive.ex[ex.id] && fxLive.ex[ex.id].skipped)) sim[e.lift] = round2(sim[e.lift] + e.increment);
+    });
+  }
+  let idx = fxNextIdx(st, last);
+  while (d <= until && out.length < 500) {
+    if (st.days.indexOf(dayIdxOf(d)) < 0) { d = addDays(d, 1); continue; }
+    const w = st.workouts[idx], exs = fxSessionEx(w, sim, st);
+    out.push({ date: d, n: n, workout: w, ex: exs, lpOption: exs.some(function(x){ return x.lpOption; }) });
+    exs.forEach(function(x){ if (x.weight != null) sim[x.e.lift] = round2(x.weight + x.e.increment); });
+    idx = (idx + 1) % st.workouts.length; n++;
+    d = addDays(d, 2);   // at least 48 h between sessions
+  }
+  return out;
+}
+function fxNLabel(n) { return n <= FX_BLOCK ? 'Session ' + n + ' of ' + FX_BLOCK : 'Session ' + n + ' · keep the rotation going'; }
+function fxWeekNo(st, ws) { return Math.floor(daysBetween(mondayOf(st.start), ws) / 7) + 1; }
+function fxShort(name) { return String(name).replace('Overhead Press', 'OHP').replace('Bench Press', 'Bench').replace('Barbell Row', 'Row'); }
+function fxPlanLine(p) { return p.ex.map(function(x){ return fxShort(x.e.name) + ' ' + (x.weight == null ? '?' : x.weight) + (x.e.unit === 'kg' ? '' : ' ' + x.e.unit); }).join(' · ') + ' kg'; }
+function fxLogLine(l) {
+  return l.exercises.map(function(e) {
+    const done = e.sets.filter(function(s){ return s.done; });
+    return fxShort(e.name) + ' ' + (e.skipped || !done.length ? '–' : Math.max.apply(null, done.map(function(s){ return s.weight || 0; })));
+  }).join(' · ') + ' kg';
+}
+function fxIsTrainDay(st, d) { return st.days.indexOf(dayIdxOf(d)) >= 0 && d >= st.start; }
+// most recent training day missed since the last session (not today)
+function fxMissedDay(st, logs) {
+  const today = todayKey(), last = fxLastDate(logs);
+  for (let d = addDays(today, -1); d >= st.start && (!last || d > last) && daysBetween(d, today) <= 14; d = addDays(d, -1)) {
+    if (fxIsTrainDay(st, d) && !(fxLive && fxLive.date === d)) return d;
+  }
+  return null;
+}
+
+// ═══ TODAY (5×5) ═══════════════════════════════════════════
+function fxCardHtml(p, eyebrow, cta, onclick) {
+  const w = p.workout;
+  return '<div class="today-card" style="--wc:' + esc(w.color || 'var(--accent)') + '" onclick="' + onclick + '">' +
+    '<div class="tc-eyebrow">' + esc(eyebrow) + ' · ' + fxNLabel(p.n) + '</div>' +
+    '<div class="tc-row"><div class="tc-name">' + esc(w.name) + '</div><div class="tc-cta">' + cta + '</div></div>' +
+    '<div class="tc-sub"><b style="color:var(--text);font-weight:500">' + esc(fxPlanLine(p)) + '</b>' + (p.lpOption ? '<span class="rp-badge opt">Leg Press option</span>' : '') +
+    '<br>' + esc(w.subtitle || '') + ' · ' + (w.duration || 45) + ' min · 5 × 5</div></div>';
+}
+function vHomeFX() {
+  const st = fxState(), logs = fxLogs(), today = todayKey(), ws = mondayOf(today), idx = dayIdxOf(today);
+  const dateStr = new Date().toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long' });
+  const plan = fxPlan(addDays(today, 21)), next = plan[0];
+  const todayLog = logs.filter(function(l){ return l.date === today; }).pop();
+  const lastDate = fxLastDate(logs);
+  let card;
+  if (fxLive) {
+    const w = { workout: fxLive.def, n: fxLive.n, lpOption: false, ex: fxLive.def.exercises.map(function(ex) {
+      const s = fxLive.ex[ex.id] || { sets: [] };
+      return { ex: ex, e: fxEff(ex, s.variant, st), weight: fxNum(s.sets[0] && s.sets[0].weight) };
+    }) };
+    card = fxCardHtml(w, 'In progress' + (fxLive.date !== today ? ' · for ' + fmtDay(fxLive.date) : ''), 'Resume →', 'nav(\'fxSession\')');
+  } else if (todayLog) {
+    card = doneCardHtml(todayLog.workoutName + ' – done', 'All sets completed: ' + (todayLog.allDone ? 'yes' : 'no') + '. Rest at least 48 h before the next one.');
+  } else if (next && next.date === today) {
+    card = fxCardHtml(next, 'Today\'s session', 'Start →', 'fxStart()');
+  } else {
+    const canStart = next && today >= st.start && (!lastDate || daysBetween(lastDate, today) >= 2);
+    card = '<div class="today-card" style="cursor:default"><div class="tc-eyebrow">Today</div><div class="tc-row"><div class="tc-name">Rest Day</div></div>' +
+      '<div class="tc-sub">' + (next ? (today < st.start ? '5×5 Restart starts ' + fmtDay(next.date) + ' with ' : 'Next: ') + '<b style="color:var(--text);font-weight:500">' + esc(next.workout.name) + '</b>' +
+        (today < st.start ? '' : ' · ' + fmtDay(next.date)) + '<br>' + esc(fxPlanLine(next)) : 'Pick training days in Manage.') + '</div>' +
+      (canStart ? '<button class="rp-link accent" style="padding:10px 0 0" onclick="fxStart()">Start ' + esc(next.workout.name) + ' today instead →</button>' : '') + '</div>';
+  }
+  const missed = !fxLive && !todayLog ? fxMissedDay(st, logs) : null;
+  const missedHtml = missed && next ? '<div class="rp-tip">Missed ' + fmtDay(missed) + '? Don\'t double up – ' + esc(next.workout.name) + ' is next, then carry on A / B.</div>' : '';
+  const chips = WEEK_DAYS.map(function(name, i) {
+    const d = addDays(ws, i), s = fxDayStatus(st, logs, plan, d);
+    const tick = s.status === 'done' ? '✓' : s.status === 'partial' ? '◐' : s.status === 'missed' ? '✕' : '';
+    return '<div class="wday' + (i === idx ? ' is-today' : '') + '" style="--wc:' + esc(s.color || '') + '" onclick="nav(\'week\')">' +
+      '<div class="wday-name">' + name + '</div><div class="wday-type">' + esc(s.short) + '</div>' +
+      '<div class="wday-tick' + (tick === '✕' ? ' bad' : '') + '">' + tick + '</div></div>';
+  }).join('');
+  const wk = fxWeekNo(st, ws);
+  const wkLabel = today < st.start ? 'Starts ' + fmtDay(st.start) : wk <= 8 ? 'Week ' + wk + ' of 8' : 'Week ' + wk + ' · past the 8-week block – keep going while lifts progress';
+  return '<div class="home-head">' +
+    '<div class="home-eyebrow"><span>Clean Slate · v11</span><span class="sync-dot' + (online?'':' offline') + '"></span></div>' +
+    '<div class="home-title">5×5<em>RESTART.</em></div>' +
+    '<div class="home-date">' + dateStr + '</div></div>' +
+    '<div class="pad">' + missedHtml + '<div class="section-head">Today</div>' + card + foodHomeHtml() +
+    '<div class="section-head">This week</div><div class="week-strip">' + chips + '</div>' +
+    '<div class="rp-line" style="margin:-14px 0 24px">' + esc(wkLabel) + ' · ' + st.days.slice().sort(function(a, b){ const s0 = dayIdxOf(st.start); return ((a - s0 + 7) % 7) - ((b - s0 + 7) % 7); }).map(function(i){ return WEEK_DAYS[i]; }).join(' · ') + '</div>' +
+    '<div class="section-head">Progress</div>' +
+    '<div class="home-stats"><div class="hstat"><div class="hstat-val">' + logs.length + '</div><div class="hstat-label">Sessions</div></div>' +
+    '<div class="hstat"><div class="hstat-val">' + Math.max(0, FX_BLOCK - logs.length) + '</div><div class="hstat-label">To go of 24</div></div>' +
+    '<div class="hstat"><div class="hstat-val">' + (fxWeightOf('squat') == null ? '–' : fxWeightOf('squat')) + '</div><div class="hstat-label">Squat kg</div></div></div></div>';
+}
+// one day's status for the week strip and week view
+function fxDayStatus(st, logs, plan, d) {
+  const today = todayKey();
+  const log = logs.filter(function(l){ return l.date === d; }).pop();
+  if (log) { const w = fxWorkout(st, log.workout); return { kind: 'log', log: log, status: log.allDone ? 'done' : 'partial', short: (w ? w.name : log.workoutName).replace('Workout ', ''), color: fxColor(log) }; }
+  if (fxLive && fxLive.date === d) return { kind: 'live', status: 'today', short: fxLive.def.name.replace('Workout ', ''), color: fxLive.def.color };
+  const p = plan.find(function(x){ return x.date === d; });
+  if (p) return { kind: 'plan', plan: p, status: d === today ? 'today' : 'upcoming', short: p.workout.name.replace('Workout ', ''), color: p.workout.color };
+  if (d < today && fxIsTrainDay(st, d)) return { kind: 'missed', status: 'missed', short: 'Missed', color: 'var(--muted)' };
+  return { kind: 'rest', status: 'rest', short: 'Rest', color: '' };
+}
+
+// ═══ WEEK (5×5) ════════════════════════════════════════════
+function vWeekFX() {
+  const st = fxState(), logs = fxLogs(), today = todayKey(), cur = mondayOf(today);
+  const off = ctx.off || 0, ws = addDays(cur, 7 * off), isCur = off === 0;
+  const plan = fxPlan(addDays(ws, 6)), lastDate = fxLastDate(logs);
+  const rows = WEEK_DAYS.map(function(name, i) {
+    const d = addDays(ws, i), s = fxDayStatus(st, logs, plan, d);
+    let slot, detail, status = STATUS_LABEL[s.status] || '', click = '';
+    if (s.kind === 'log') { slot = s.log.workoutName + ' · #' + s.log.n; detail = fxLogLine(s.log) + (s.log.allDone ? '' : ' · not all sets'); }
+    else if (s.kind === 'live') { slot = fxLive.def.name + ' · in progress'; detail = 'Tap to resume'; click = 'nav(\'fxSession\')'; status = 'Today'; }
+    else if (s.kind === 'plan') {
+      slot = s.plan.workout.name + ' · #' + s.plan.n + (s.plan.lpOption ? ' <span class="rp-badge opt">Leg Press option</span>' : '');
+      detail = fxPlanLine(s.plan);
+      if (d === today) click = 'fxStart()';
+    } else if (s.kind === 'missed') {
+      slot = 'Missed'; detail = 'No doubling up – do the missed workout next time';
+      if (!fxLive && (!lastDate || d > lastDate) && (!lastDate || daysBetween(lastDate, d) >= 2)) { click = 'fxStart(\'' + d + '\')'; status = 'Missed<br><span class="wk-logit">+ Log it</span>'; }
+    } else { slot = 'Rest'; detail = d < st.start ? 'Before 5×5 Restart' : 'Recover – eat, sleep'; }
+    return '<div class="wk-row' + (d === today ? ' is-today' : '') + ' st-' + s.status + '" style="--wc:' + esc(s.color || 'var(--muted)') + '">' +
+      '<div class="wk-day"><div class="wk-dn">' + name + '</div><div class="wk-dd">' + parseInt(d.slice(8), 10) + '</div></div>' +
+      '<div class="wk-main"' + (click ? ' onclick="' + click + '" style="cursor:pointer"' : '') + '>' +
+      '<div class="wk-slot">' + (s.kind === 'plan' ? slot : esc(slot)) + '</div><div class="wk-detail">' + esc(detail) + '</div></div>' +
+      '<div class="wk-status">' + status + '</div><span class="wk-spacer"></span></div>';
+  }).join('');
+  const wk = fxWeekNo(st, ws);
+  const label = addDays(ws, 6) < st.start ? 'Before 5×5 Restart' : wk <= 8 ? '5×5 Restart · Week ' + wk + ' of 8' : '5×5 Restart · Week ' + wk + ' · keep the rotation going';
+  return '<div class="top-bar"><div class="back-btn" onclick="nav(\'week\',{off:' + (off - 1) + '})">‹</div>' +
+    '<div class="top-label" style="text-align:center">' + fmtDay(ws).slice(4) + ' – ' + fmtDay(addDays(ws, 6)).slice(4) + '</div>' +
+    '<div class="back-btn" onclick="nav(\'week\',{off:' + (off + 1) + '})">›</div></div>' +
+    '<div class="pad"><div class="section-head">' + esc(label) + (isCur ? '' : ' · <a class="rp-link accent" style="padding:0" onclick="nav(\'week\')">This week</a>') + '</div>' + rows +
+    '<div class="rp-line" style="margin-bottom:24px">Workouts alternate on your training days with at least 48 h between sessions. Missed one? Don\'t double up – the next session is the workout you missed.</div></div>';
+}
+
+// ═══ SESSION (5×5) ═════════════════════════════════════════
+function fxNewSets(e, weight, target, n) {
+  const sets = [];
+  for (let i = 0; i < n; i++) sets.push({ weight: weight == null ? '' : String(weight), reps: String(target), rpe: '', done: false });
+  return sets;
+}
+function fxPlanned(e, lifts) {
+  const l = lifts[e.lift];
+  return { weight: l ? l.weight : null, target: Math.min(Math.max((l && l.target) || e.repMin, e.repMin), e.repMax) };
+}
+function fxStart(date) {
+  if (runLive) { toast('Finish or discard the run in progress first'); return; }
+  const st = fxState(), logs = fxLogs(), forDate = date || todayKey();
+  if (!st.workouts.length) { toast('Add a workout in Manage first'); return; }
+  if (fxLive && fxLive.date !== forDate) {
+    if (!confirm(fxLive.def.name + ' for ' + fmtDay(fxLive.date) + ' is in progress. Discard it and start a session for ' + fmtDay(forDate) + '?')) return;
+    fxLive = null;
+  }
+  if (!fxLive) {
+    const w = st.workouts[fxNextIdx(st, logs.length ? logs[logs.length - 1].workout : null)];
+    const lifts = fxReplay(st, logs).lifts;
+    fxLive = { workout: w.id, def: JSON.parse(JSON.stringify(w)), n: logs.length + 1, date: forDate, startedAt: new Date().toISOString(), warmup: false, notes: '', ex: {} };
+    w.exercises.forEach(function(ex) {
+      const variant = ex.legPress ? st.swap : null, e = fxEff(ex, variant, st), p = fxPlanned(e, lifts);
+      fxLive.ex[ex.id] = { variant: variant, skipped: false, sets: fxNewSets(e, p.weight, p.target, ex.sets) };
+    });
+    fxLiveSave();
+  }
+  nav('fxSession');
+}
+function fxDefEx(exId) { return fxLive.def.exercises.find(function(x){ return x.id === exId; }); }
+function vFXSession() {
+  if (!fxLive) return '<div class="empty-note">No session in progress.</div>';
+  const w = fxLive.def, t = fxTotals(), st = fxState(), logs = fxLogs(), lifts = fxReplay(st, logs).lifts;
+  return '<div class="top-bar"><div class="back-btn" onclick="nav(\'home\')">←</div>' +
+    '<div class="top-label" style="color:' + esc(w.color || 'var(--accent)') + '">' + esc(w.name) + '</div>' +
+    '<div class="top-action" style="color:var(--muted2)" onclick="fxDiscard()">Discard</div></div>' +
+    '<div class="pad" style="margin-bottom:12px;font-size:13px;color:var(--muted2);line-height:1.6">' + esc(w.subtitle || '') + ' · ' + (w.duration || 45) + ' min · ' + fxNLabel(fxLive.n) + ' · 5×5 Restart' +
+    (w.description ? '<br>' + esc(w.description) : '') + '</div>' +
+    (fxLive.date !== todayKey() ? '<div class="rp-tip" style="color:var(--cp);border-color:rgba(255,179,71,.3);background:rgba(255,179,71,.05)">Logging this session for <b>' + fmtDay(fxLive.date) + '</b>. Tick the sets you did, then Finish.</div>' : '') +
+    (w.warmupMins ? '<div class="warmup-block' + (fxLive.warmup ? ' done-wu' : '') + '" onclick="fxToggleWU()">' +
+      '<div class="wu-l"><div style="font-size:17px">🔥</div><div><div class="wu-title">Warm-Up — ' + w.warmupMins + ' min</div>' +
+      '<div class="wu-sub">' + esc(w.warmupDesc || '') + '</div></div></div><div class="wu-tick">' + (fxLive.warmup ? '✓' : '') + '</div></div>' : '') +
+    '<div class="ex-wrap">' + w.exercises.map(function(ex){ return fxExCard(ex, logs, lifts, st); }).join('') + '</div>' +
+    '<div class="pad"><div class="form-field"><label class="form-label">Notes – how it felt, pain, sleep…</label>' +
+    '<textarea id="fx-notes" rows="3" oninput="fxLive.notes=this.value;fxLiveSave()">' + esc(fxLive.notes || '') + '</textarea></div></div>' +
+    '<div style="height:150px"></div>' +
+    '<div class="finish-bar"><div class="finish-prog" id="fprog">' + t.done + ' of ' + t.total + ' sets ticked</div>' +
+    '<div class="finish-prog-bar"><div class="finish-prog-fill" id="fpf" style="width:' + t.pct + '%"></div></div>' +
+    '<button class="finish-btn" id="fbtn" onclick="fxFinish()"' + (t.done === 0 ? ' disabled' : '') + '>' + rpFinishLabel(t) + '</button></div>';
+}
+function fxToggleWU() {
+  fxLive.warmup = !fxLive.warmup; fxLiveSave();
+  const b = document.querySelector('.warmup-block');
+  if (b) { b.classList.toggle('done-wu', fxLive.warmup); b.querySelector('.wu-tick').textContent = fxLive.warmup ? '✓' : ''; }
+}
+function fxFindLast(lift, logs) {
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const e = logs[i].exercises.find(function(x){ return x.lift === lift && !x.skipped && x.sets.some(function(s){ return s.done; }); });
+    if (e) return { log: logs[i], e: e };
+  }
+  return null;
+}
+function fxExCard(ex, logs, lifts, st) {
+  const s = fxLive.ex[ex.id], e = fxEff(ex, s.variant, st), p = fxPlanned(e, lifts);
+  const allDone = !s.skipped && s.sets.length > 0 && s.sets.every(function(x){ return x.done; });
+  const last = fxFindLast(e.lift, logs);
+  const sqW = ex.legPress ? fxWeightOf(fxSlug(ex.name), lifts) : null, lpOpt = ex.legPress && sqW != null && sqW >= st.legPressAt;
+  const lastHtml = last ? '<div class="rp-line">Last time <span style="color:var(--muted)">(' + fmtDate(last.log.date) + ')</span>: <b>' +
+    last.e.sets.map(function(x){ return x.done ? x.weight + '×' + x.reps + (x.rpe != null ? ' @' + x.rpe : '') : '✕'; }).join(', ') + '</b></div>' : '<div class="rp-line">Last time: –</div>';
+  const planHtml = '<div class="rp-line">' + (p.weight != null ? 'Today: <span class="sug">' + e.sets + ' × ' + p.target + ' @ ' + p.weight + ' ' + esc(e.unit) + '</span> · all sets → +' + e.increment + ' kg next time'
+    : (e.variant === 'legpress' ? 'First leg press session – enter a weight you can do for 5 × 5 with 1–2 reps in reserve.' : 'Enter a starting weight.')) + '</div>';
+  const swap = ex.legPress ? '<div class="fb-seg" style="margin:12px 0 0">' +
+    '<button class="fb-opt' + (s.variant !== 'legpress' ? ' sel' : '') + '" onclick="fxPickVariant(\'' + ex.id + '\',\'squat\')">' + esc(ex.name) + '</button>' +
+    '<button class="fb-opt' + (s.variant === 'legpress' ? ' sel' : '') + '" onclick="fxPickVariant(\'' + ex.id + '\',\'legpress\')">Leg Press</button></div>' +
+    (lpOpt ? '<div class="rp-line"><span class="rp-badge opt" style="margin:0 6px 0 0">Leg Press option</span>' + esc(ex.name) + ' has reached ' + sqW + ' kg (switch point ' + st.legPressAt + ' kg) – choose for today.</div>'
+      : '<div class="rp-line">Switch to leg press any time form, knees/back or confidence say so.</div>') : '';
+  const grid = 'grid-template-columns:26px 1fr 1fr 1fr 44px';
+  const rows = s.sets.map(function(x, i) {
+    const inp = function(field, ph, mode, step) {
+      return '<input id="fxi-' + ex.id + '-' + i + '-' + field + '" type="number" inputmode="' + mode + '"' + (step ? ' step="' + step + '"' : '') + ' min="0" placeholder="' + ph + '" value="' + esc(x[field]) + '" oninput="fxIn(\'' + ex.id + '\',' + i + ',\'' + field + '\',this.value)">';
+    };
+    return '<div class="rp-set' + (x.done ? ' logged' : '') + '" id="fxs-' + ex.id + '-' + i + '" style="' + grid + '"><div class="rp-setno">' + (i + 1) + '</div>' +
+      inp('weight', 'kg', 'decimal', '0.5') + inp('reps', String(p.target), 'numeric') + inp('rpe', 'RPE', 'decimal', '0.5') +
+      '<button class="rp-tick" onclick="fxTick(\'' + ex.id + '\',' + i + ')">✓</button></div>';
+  }).join('');
+  const restSec = fxRest(e, fxNum(s.sets[0] && s.sets[0].weight));
+  const meta = e.sets + ' × ' + fxRepLabel(e, p.target) + ' · Rest ' + fmtRest(restSec) + (e.superset ? ' · Superset ' + e.superset : '') + (e.muscle ? ' · ' + e.muscle : '');
+  return '<div class="ex-card ex-open' + (allDone ? ' ex-done' : '') + (s.skipped ? ' rp-skipped' : '') + '" id="ec-' + ex.id + '">' +
+    '<div class="ex-head" onclick="toggleEx(\'' + ex.id + '\')"><div class="ex-head-l">' +
+    '<div class="ex-exname" style="white-space:normal">' + esc(e.name) + (lpOpt ? '<span class="rp-badge opt">Leg Press option</span>' : '') + '</div>' +
+    '<div class="ex-tmeta">' + esc(meta) + '</div></div>' +
+    '<div style="display:flex;align-items:center;gap:8px"><span class="ex-done-badge">✓ Done</span><span class="ex-chev">▾</span></div></div>' +
+    '<div class="ex-body">' +
+    (s.skipped ? '<div class="rp-line">Skipped this session – the weight stays the same.</div>' :
+      swap + (e.note ? '<div class="ex-note">' + esc(e.note) + '</div>' : '') + lastHtml + planHtml +
+      '<div class="rp-grid-head" style="' + grid + '"><div>Set</div><div>kg</div><div>Reps</div><div>RPE</div><div></div></div>' + rows) +
+    '<div class="rp-links">' + (s.skipped ? '<span></span>' : '<button class="rp-link accent" onclick="fxAddSet(\'' + ex.id + '\')">+ Add set</button>') +
+    '<button class="rp-link" onclick="fxSkip(\'' + ex.id + '\')">' + (s.skipped ? 'Undo skip' : 'Skip exercise') + '</button></div>' +
+    '</div></div>';
+}
+function fxTotals() {
+  let done = 0, total = 0;
+  Object.keys(fxLive.ex).forEach(function(k) {
+    if (fxLive.ex[k].skipped) return;
+    fxLive.ex[k].sets.forEach(function(s){ total++; if (s.done) done++; });
+  });
+  return { done: done, total: total, pct: total ? Math.round(done / total * 100) : 0 };
+}
+function fxUpdateBar() {
+  const t = fxTotals();
+  const fb = document.getElementById('fbtn'), fp = document.getElementById('fprog'), ff = document.getElementById('fpf');
+  if (fb) { fb.disabled = t.done === 0; fb.textContent = rpFinishLabel(t); }
+  if (fp) fp.textContent = t.done + ' of ' + t.total + ' sets ticked';
+  if (ff) ff.style.width = t.pct + '%';
+}
+function fxRefreshCard(exId) {
+  const c = document.getElementById('ec-' + exId);
+  if (!c) return;
+  const open = c.classList.contains('ex-open'), st = fxState(), logs = fxLogs();
+  c.outerHTML = fxExCard(fxDefEx(exId), logs, fxReplay(st, logs).lifts, st);
+  if (!open) document.getElementById('ec-' + exId).classList.remove('ex-open');
+  fxUpdateBar();
+}
+function fxIn(exId, i, field, val) {
+  const sets = fxLive.ex[exId].sets;
+  if (field === 'weight' || field === 'reps') {   // carry a change down to the sets not yet done
+    const old = sets[i][field];
+    for (let j = i + 1; j < sets.length; j++) {
+      if (!sets[j].done && sets[j][field] === old) {
+        sets[j][field] = val;
+        const inp = document.getElementById('fxi-' + exId + '-' + j + '-' + field);
+        if (inp) inp.value = val;
+      }
+    }
+  }
+  sets[i][field] = val;
+  fxLiveSave();
+}
+function fxPickVariant(exId, v) {
+  const s = fxLive.ex[exId];
+  if (s.variant === v) return;
+  if (s.sets.some(function(x){ return x.done; }) && !confirm('Switch exercise? Ticked sets on this one are cleared.')) return;
+  const st = fxState(), e = fxEff(fxDefEx(exId), v, st), p = fxPlanned(e, fxReplay(st).lifts);
+  s.variant = v;
+  st.swap = v; fxSave(st);   // remembered as the default for the next session
+  s.sets = fxNewSets(e, p.weight, p.target, s.sets.length);
+  fxLiveSave();
+  fxRefreshCard(exId);
+}
+function fxTick(exId, i) {
+  const s = fxLive.ex[exId].sets[i], e = fxEff(fxDefEx(exId), fxLive.ex[exId].variant, fxState());
+  if (!s.done) {
+    for (const f of ['weight', 'reps']) {
+      if (fxNum(s[f]) == null) {
+        toast(f === 'weight' ? 'Enter the weight first' : 'Enter reps first');
+        const r = document.getElementById('fxi-' + exId + '-' + i + '-' + f); if (r) r.focus();
+        return;
+      }
+    }
+  }
+  s.done = !s.done;
+  fxLiveSave();
+  const row = document.getElementById('fxs-' + exId + '-' + i);
+  if (row) row.classList.toggle('logged', s.done);
+  const card = document.getElementById('ec-' + exId);
+  if (card) card.classList.toggle('ex-done', fxLive.ex[exId].sets.every(function(x){ return x.done; }));
+  fxUpdateBar();
+  if (s.done) { vibrate(20); startTimer(fxRest(e, fxNum(s.weight)), e.name); }
+  else stopTimer();
+}
+function fxAddSet(exId) {
+  const sets = fxLive.ex[exId].sets, prev = sets[sets.length - 1];
+  sets.push({ weight: prev ? prev.weight : '', reps: prev ? prev.reps : '', rpe: '', done: false });
+  fxLiveSave();
+  fxRefreshCard(exId);
+}
+function fxSkip(exId) {
+  const s = fxLive.ex[exId];
+  s.skipped = !s.skipped;
+  fxLiveSave();
+  fxRefreshCard(exId);
+}
+function fxDiscard() {
+  if (!confirm('Discard this session? Anything entered will be lost.')) return;
+  stopTimer();
+  fxLive = null; fxLiveSave();
+  nav('home');
+}
+function fxFinish() {
+  const t = fxTotals();
+  if (t.done === 0) return;
+  const left = t.total - t.done;
+  if (left > 0 && !confirm(left + ' set' + (left === 1 ? '' : 's') + ' not ticked – those lifts repeat their weight next time. Finish ' + fxLive.def.name + '?')) return;
+  stopTimer();
+  const st = fxState(), notes = document.getElementById('fx-notes');
+  if (notes) fxLive.notes = notes.value;
+  const exercises = fxLive.def.exercises.map(function(ex) {
+    const s = fxLive.ex[ex.id], e = fxEff(ex, s.variant, st);
+    return { id: ex.id, name: e.name, lift: e.lift, variant: s.variant || null, inc: e.increment, repMin: e.repMin, repMax: e.repMax, unit: e.unit, skipped: !!s.skipped,
+      sets: s.sets.map(function(x){ return { weight: rpNum(x.weight, true), reps: rpNum(x.reps), rpe: rpNum(x.rpe, true), done: !s.skipped && x.done && rpNum(x.reps) != null }; }) };
+  });
+  const allDone = exercises.every(function(e){ return !e.skipped && e.sets.every(function(x){ return x.done && x.reps >= e.repMin; }); });
+  const log = { id: Date.now(), date: fxLive.date || todayKey(), program: FX_ID, workout: fxLive.workout, workoutName: fxLive.def.name, n: fxLogs().length + 1,
+    startedAt: fxLive.startedAt, finishedAt: new Date().toISOString(), warmup: !!fxLive.warmup, exercises: exercises, allDone: allDone, notes: (fxLive.notes || '').trim() };
+  localStorage.setItem(FX_LOGS_KEY, JSON.stringify(fxLogs().concat([log])));
+  fxLive = null; fxLiveSave();
+  bkSoon();
+  fxShowDone(log);
+}
+function fxResultHtml(e, r, unit) {
+  if (!r || r.result === 'skipped') return '<span class="prog-chg pc-hold">skipped · ' + (r && r.weight != null ? r.weight + ' ' + esc(unit) + ' next' : 'same next') + '</span>';
+  if (r.result === 'up') return '<span class="prog-chg pc-wt">' + r.weight + ' ' + esc(unit) + ' next 🔺</span>';
+  if (r.result === 'rep') return '<span class="prog-chg pc-rep">' + r.target + ' reps next</span>';
+  if (r.result === 'drop') return '<span class="prog-chg pc-hold">missed twice → ' + r.weight + ' ' + esc(unit) + ' (−10%)</span>';
+  return '<span class="prog-chg pc-hold">repeat ' + r.weight + ' ' + esc(unit) + '</span>';
+}
+function fxShowDone(log) {
+  const res = fxReplay().results[log.id] || [];
+  const list = log.exercises.map(function(e, i) {
+    return '<div class="prog-item"><div class="prog-name">' + esc(e.name) + '</div>' + fxResultHtml(e, res[i], e.unit) + '</div>';
+  }).join('');
+  document.getElementById('modal-inner').innerHTML = '<div class="modal-title">' + esc(log.workoutName) + ' Done 💪</div>' +
+    '<div class="modal-sub">' + fxNLabel(log.n) + ' · all sets completed: ' + (log.allDone ? 'yes' : 'no') + '. Next-time weights are set.</div>' + list +
+    '<button class="modal-btn" onclick="closeModal()">Back to Today</button>';
+  document.getElementById('modal').classList.add('open');
+}
+
+// ── history ────────────────────────────────────────────────
+function fxHistoryRecords() {
+  return fxLogs().map(function(l){ return { fields: { Date: l.date, WorkoutName: '5×5 · ' + l.workoutName + ' · #' + l.n }, fx: l }; });
+}
+function fxHistBody(l) {
+  const res = fxReplay().results[l.id] || [];
+  return l.exercises.map(function(e, i) {
+    const txt = e.skipped ? 'skipped' : e.sets.map(function(s){ return s.done ? s.weight + '×' + s.reps + (s.rpe != null ? ' @' + s.rpe : '') : '✕'; }).join(' · ');
+    return '<div class="hlog-row"><div class="hlog-name">' + esc(e.name) + '</div><div class="hlog-sets wrap">' + txt + '</div></div>' +
+      '<div style="text-align:right;margin:-2px 0 6px">' + fxResultHtml(e, res[i], e.unit) + '</div>';
+  }).join('') +
+    '<div class="hlog-row"><div class="hlog-name">All sets completed</div><div class="hlog-sets">' + (l.allDone ? 'Yes' : 'No') + '</div></div>' +
+    (l.notes ? '<div class="rp-line" style="white-space:pre-wrap">Notes: ' + esc(l.notes) + '</div>' : '') +
+    '<button class="rp-link" style="color:var(--danger)" onclick="fxDeleteLog(' + l.id + ')">Delete session</button>';
+}
+function fxDeleteLog(id) {
+  if (!confirm('Delete this 5×5 session? Weights for later sessions are recalculated without it.')) return;
+  localStorage.setItem(FX_LOGS_KEY, JSON.stringify(fxLogs().filter(function(l){ return l.id !== id; })));
+  bkForget('fx:' + id); bkSoon();
+  toast('Session deleted');
+  render();
+}
+
+// ═══ PROGRESS (5×5) ════════════════════════════════════════
+function fxLiftKeys(st, logs) {
+  const keys = [], names = {};
+  st.workouts.forEach(function(w){ w.exercises.forEach(function(ex) {
+    const k = fxSlug(ex.name); if (keys.indexOf(k) < 0) { keys.push(k); names[k] = ex.name; }
+    if (ex.legPress && keys.indexOf(FX_LP) < 0) { keys.push(FX_LP); names[FX_LP] = 'Leg Press'; }
+  }); });
+  logs.forEach(function(l){ l.exercises.forEach(function(e){ if (keys.indexOf(e.lift) < 0) { keys.push(e.lift); names[e.lift] = e.name; } }); });
+  return keys.map(function(k){ return { key: k, name: names[k] }; });
+}
+function fxLiftChart(name, pts) {
+  const W = 320, H = 110, P = 12;
+  const t0 = dateOf(pts[0].date).getTime(), span = Math.max(1, dateOf(pts[pts.length - 1].date).getTime() - t0);
+  const ws = pts.map(function(p){ return p.w; });
+  const lo = Math.min.apply(null, ws) - 2.5, hi = Math.max.apply(null, ws) + 2.5;
+  const x = function(p, i){ return span > 1 ? P + (dateOf(p.date).getTime() - t0) / span * (W - 2 * P) : P + i / Math.max(1, pts.length - 1) * (W - 2 * P); };
+  const y = function(v){ return H - P - (v - lo) / (hi - lo) * (H - 2 * P); };
+  return '<svg class="wchart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(name) + ' working weight by session">' +
+    '<polyline points="' + pts.map(function(p, i){ return x(p, i).toFixed(1) + ',' + y(p.w).toFixed(1); }).join(' ') + '" style="fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round"/>' +
+    pts.map(function(p, i) {
+      return '<circle cx="' + x(p, i).toFixed(1) + '" cy="' + y(p.w).toFixed(1) + '" r="4" style="fill:' + (p.ok ? 'var(--accent)' : 'var(--bg)') + ';stroke:var(--accent);stroke-width:2"><title>' +
+        fmtDay(p.date) + ': ' + p.w + ' kg' + (p.ok ? '' : ' – not all sets') + '</title></circle>';
+    }).join('') +
+    '<text x="' + P + '" y="' + (H - 1) + '" style="fill:var(--muted);font-size:9px">' + fmtDay(pts[0].date).slice(4) + '</text>' +
+    '<text x="' + (W - P) + '" y="' + (H - 1) + '" text-anchor="end" style="fill:var(--muted);font-size:9px">' + fmtDay(pts[pts.length - 1].date).slice(4) + '</text></svg>';
+}
+function fxProgressHtml() {
+  const st = fxState(), logs = fxLogs(), lifts = fxReplay(st, logs).lifts;
+  const cards = fxLiftKeys(st, logs).map(function(k) {
+    const pts = [];
+    logs.forEach(function(l){ l.exercises.forEach(function(e) {
+      if (e.lift !== k.key || e.skipped) return;
+      const done = e.sets.filter(function(s){ return s.done && s.weight != null; });
+      if (!done.length) return;
+      pts.push({ date: l.date, w: Math.max.apply(null, done.map(function(s){ return s.weight; })), ok: done.length === e.sets.length && done.every(function(s){ return s.reps >= e.repMin; }) });
+    }); });
+    const next = lifts[k.key] ? lifts[k.key].weight : null;
+    if (k.key === FX_LP && !pts.length && next == null) return '';
+    const chart = pts.length >= 2 ? fxLiftChart(k.name, pts) +
+      '<div class="wlegend"><span><i style="background:var(--accent)"></i>All sets done</span><span><i style="background:none;border:2px solid var(--accent);box-sizing:border-box"></i>Missed sets</span>' +
+      '<span style="margin-left:auto">' + pts[0].w + ' → ' + pts[pts.length - 1].w + ' kg</span></div>'
+      : '<div class="rp-line" style="margin:0 0 4px">' + (pts.length ? 'One session logged at ' + pts[0].w + ' kg – the chart starts after the next.' : 'No sessions yet.') + '</div>';
+    return '<div class="phase-card" style="margin-bottom:10px"><div class="phase-h"><span>' + esc(k.name) + '</span><span class="phase-lock" style="color:var(--accent)">Next ' + (next == null ? '–' : next + ' kg') + '</span></div>' + chart + '</div>';
+  }).join('');
+  return '<div class="section-head">5×5 lifts</div>' +
+    '<div class="rp-line" style="margin:-6px 0 12px">' + logs.length + ' of ' + FX_BLOCK + ' sessions · working weight per session</div>' + cards +
+    '<div class="rp-line" style="margin:6px 0 0">Later block (parked): 800 m running – the sub-2:00 goal comes after this.</div>';
+}
+
+// ═══ MANAGE (5×5) ══════════════════════════════════════════
+function fxManageHtml() {
+  const st = fxState(), logs = fxLogs(), lifts = fxReplay(st, logs).lifts;
+  const weights = fxLiftKeys(st, logs).map(function(k) {
+    const w = lifts[k.key] ? lifts[k.key].weight : null;
+    return '<div class="form-field"><label class="form-label">' + esc(k.name) + '</label><input id="fxw-' + esc(k.key) + '" type="number" inputmode="decimal" step="0.5" min="0" value="' + (w == null ? '' : w) + '"' + (k.key === FX_LP ? ' placeholder="when you switch"' : '') + '></div>';
+  }).join('');
+  const rows = st.workouts.map(function(w, i) {
+    return '<div class="mrow"><div class="srow-dot" style="background:' + esc(w.color || '#888') + '"></div>' +
+      '<div class="mrow-name">' + esc(w.name) + '<div class="mrow-sub">' + w.exercises.length + ' exercises · ' + (w.duration || 45) + ' min</div></div>' +
+      '<button class="icon-btn" onclick="fxMoveWorkout(' + i + ',-1)">↑</button>' +
+      '<button class="icon-btn" onclick="fxMoveWorkout(' + i + ',1)">↓</button>' +
+      '<button class="icon-btn" onclick="nav(\'fxEditWorkout\',{id:\'' + w.id + '\'})">✎</button></div>';
+  }).join('');
+  const sched = WEEK_DAYS.map(function(d, i) {
+    const on = st.days.indexOf(i) >= 0;
+    return '<div class="sched-row"><div class="sched-day">' + d + '</div><select onchange="fxSetDay(' + i + ',this.value)">' +
+      '<option value="rest"' + (on ? '' : ' selected') + '>Rest</option><option value="train"' + (on ? ' selected' : '') + '>Train – next workout in the rotation</option></select></div>';
+  }).join('');
+  const close = st.days.some(function(i){ return st.days.indexOf((i + 1) % 7) >= 0; });
+  return '<div class="section-head" style="margin-top:20px">5×5 Restart settings</div>' +
+    '<div class="rp-line" style="margin:-6px 0 10px">Weights for the next session (kg). Before the first session these are the starting weights. Change one and every future session recalculates from it.</div>' +
+    '<div class="form-grid-2">' + weights + '</div>' +
+    '<div class="form-grid-2"><div class="form-field"><label class="form-label">Switch to leg press at squat weight (kg)</label><input id="fx-lpat" type="number" inputmode="decimal" step="2.5" min="0" value="' + st.legPressAt + '"></div>' +
+    '<div class="form-field"><label class="form-label">Leg press increment</label><select id="fx-lpinc">' + [2.5, 5].map(function(v){ return '<option value="' + v + '"' + (v === parseFloat(st.legPressInc) ? ' selected' : '') + '>+' + v + ' kg / session</option>'; }).join('') + '</select></div></div>' +
+    '<button class="add-btn" style="margin-top:0" onclick="fxSaveSettings()">Save 5×5 settings</button>' +
+    '<div class="section-head" style="margin-top:26px">5×5 workouts</div>' + rows +
+    '<button class="add-btn" onclick="nav(\'fxEditWorkout\',{id:null})">+ Add workout</button>' +
+    '<div class="section-head" style="margin-top:26px">5×5 weekly schedule</div>' +
+    '<div class="form-field"><label class="form-label">First session</label><input id="fx-start" type="date" value="' + st.start + '" onchange="fxSetStart(this.value)"></div>' + sched +
+    '<div class="rp-line"' + (close ? ' style="color:var(--danger)"' : '') + '>' + (close ? 'Two training days are back to back – sessions stay at least 48 h apart, so one of them will be skipped.' : 'Workouts rotate in the order above on the training days, at least 48 h apart.') + '</div>';
+}
+function fxSaveSettings() {
+  const st = fxState(), logs = fxLogs();
+  let changed = 0;
+  fxLiftKeys(st, logs).forEach(function(k) {
+    const el = document.getElementById('fxw-' + k.key);
+    if (el && el.value !== '' && fxSetWeight(st, k.key, round2(parseFloat(el.value)))) changed++;
+  });
+  const lp = parseFloat(document.getElementById('fx-lpat').value);
+  if (isNaN(lp) || lp <= 0) { toast('Enter the leg press switch weight'); return; }
+  st.legPressAt = round2(lp);
+  st.legPressInc = parseFloat(document.getElementById('fx-lpinc').value) || 5;
+  fxSave(st);
+  toast('5×5 settings saved' + (changed ? ' – future sessions recalculated' : ''));
+  render();
+}
+function fxSetDay(i, v) {
+  const st = fxState();
+  st.days = st.days.filter(function(d){ return d !== i; });
+  if (v === 'train') st.days.push(i);
+  st.days.sort();
+  fxSave(st); render();
+}
+function fxSetStart(v) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(v)) return;
+  const st = fxState(); st.start = v; fxSave(st);
+  toast('First session ' + fmtDay(v)); render();
+}
+function fxMoveWorkout(i, dir) {
+  const st = fxState(), j = i + dir;
+  if (j < 0 || j >= st.workouts.length) return;
+  const t = st.workouts[i]; st.workouts[i] = st.workouts[j]; st.workouts[j] = t;
+  fxSave(st); render();
+}
+function fxUid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+function vFXEditWorkout() {
+  pickedColor = null;
+  const st = fxState(), w = ctx.id ? fxWorkout(st, ctx.id) : null;
+  const f = w || { name: '', duration: 45, subtitle: '', color: SWATCHES[0], warmupMins: 5, warmupDesc: FX_WARMUP, description: '', exercises: [] };
+  const swatches = SWATCHES.map(function(c) {
+    return '<div class="swatch' + (f.color === c ? ' sel' : '') + '" style="background:' + c + '" onclick="pickColor(this,\'' + c + '\')"></div>';
+  }).join('');
+  const lifts = fxReplay(st).lifts;
+  const exRows = w ? w.exercises.map(function(ex, i) {
+    const wt = fxWeightOf(fxSlug(ex.name), lifts);
+    return '<div class="mrow"><div class="mrow-name">' + esc(ex.name) + (ex.legPress ? ' <span class="rp-badge opt">or leg press</span>' : '') +
+      '<div class="mrow-sub">' + ex.sets + ' × ' + (ex.repMin === ex.repMax ? ex.repMin : ex.repMin + '–' + ex.repMax) + ' @ ' + (wt == null ? '–' : wt) + esc(ex.unit || 'kg') + ' · +' + ex.increment + (ex.superset ? ' · SS ' + esc(ex.superset) : '') + '</div></div>' +
+      '<button class="icon-btn" onclick="fxMoveEx(\'' + w.id + '\',' + i + ',-1)">↑</button>' +
+      '<button class="icon-btn" onclick="fxMoveEx(\'' + w.id + '\',' + i + ',1)">↓</button>' +
+      '<button class="icon-btn" onclick="nav(\'fxEditExercise\',{workoutId:\'' + w.id + '\',id:\'' + ex.id + '\'})">✎</button></div>';
+  }).join('') : '';
+  return '<div class="top-bar"><div class="back-btn" onclick="nav(\'manage\')">←</div>' +
+    '<div class="top-label">' + (w ? 'Edit 5×5 Workout' : 'New 5×5 Workout') + '</div></div><div class="pad">' +
+    '<div class="form-field"><label class="form-label">Name</label><input id="fw-name" value="' + esc(f.name) + '" placeholder="e.g. Workout C"></div>' +
+    '<div class="form-grid-2"><div class="form-field"><label class="form-label">Duration (min)</label><input id="fw-dur" type="number" value="' + (f.duration || 45) + '"></div>' +
+    '<div class="form-field"><label class="form-label">Subtitle</label><input id="fw-sub" value="' + esc(f.subtitle || '') + '"></div></div>' +
+    '<div class="form-field"><label class="form-label">Colour</label><div class="color-swatches" id="wf-swatches">' + swatches + '</div></div>' +
+    '<div class="form-grid-2"><div class="form-field"><label class="form-label">Warm-up (min)</label><input id="fw-wumins" type="number" value="' + (f.warmupMins || 0) + '"></div>' +
+    '<div class="form-field"><label class="form-label">Warm-up description</label><input id="fw-wudesc" value="' + esc(f.warmupDesc || '') + '"></div></div>' +
+    '<div class="form-field"><label class="form-label">Description</label><textarea id="fw-desc" rows="2">' + esc(f.description || '') + '</textarea></div>' +
+    '<button class="save-btn" onclick="fxSaveWorkout()">Save Workout</button>' +
+    (w ? '<div class="section-head" style="margin-top:28px">Exercises</div>' + exRows +
+      '<button class="add-btn" onclick="nav(\'fxEditExercise\',{workoutId:\'' + w.id + '\',id:null})">+ Add exercise</button>' +
+      '<button class="del-btn" onclick="fxDeleteWorkout(\'' + w.id + '\')">Delete this workout</button>' : '') +
+    '<div style="height:30px"></div></div>';
+}
+function fxSaveWorkout() {
+  const st = fxState(), w = ctx.id ? fxWorkout(st, ctx.id) : null;
+  const name = document.getElementById('fw-name').value.trim();
+  if (!name) { toast('Name required'); return; }
+  const fields = { name: name, duration: parseInt(document.getElementById('fw-dur').value, 10) || 45, subtitle: document.getElementById('fw-sub').value,
+    color: pickedColor || (w ? w.color : SWATCHES[0]) || SWATCHES[0], warmupMins: parseInt(document.getElementById('fw-wumins').value, 10) || 0,
+    warmupDesc: document.getElementById('fw-wudesc').value, description: document.getElementById('fw-desc').value };
+  if (w) { Object.assign(w, fields); fxSave(st); toast('Saved ✓'); nav('manage'); return; }
+  const nw = Object.assign({ id: fxUid('w'), exercises: [] }, fields);
+  st.workouts.push(nw); fxSave(st);
+  toast('Workout added ✓');
+  nav('fxEditWorkout', { id: nw.id });
+}
+function fxDeleteWorkout(id) {
+  const st = fxState();
+  if (st.workouts.length <= 1) { toast('Keep at least one workout'); return; }
+  if (!confirm('Delete this workout? History is kept.')) return;
+  st.workouts = st.workouts.filter(function(w){ return w.id !== id; });
+  fxSave(st); toast('Deleted'); nav('manage');
+}
+function fxMoveEx(wid, i, dir) {
+  const st = fxState(), w = fxWorkout(st, wid), j = i + dir;
+  if (!w || j < 0 || j >= w.exercises.length) return;
+  const t = w.exercises[i]; w.exercises[i] = w.exercises[j]; w.exercises[j] = t;
+  fxSave(st); render();
+}
+function vFXEditExercise() {
+  const st = fxState(), w = fxWorkout(st, ctx.workoutId);
+  if (!w) return '<div class="empty-note">Workout not found.</div>';
+  const ex = ctx.id ? w.exercises.find(function(x){ return x.id === ctx.id; }) : null;
+  const f = ex || fxEx(null, '', '', {});
+  const wt = ex ? fxWeightOf(fxSlug(ex.name)) : null;
+  const num = function(id, label, v, step) { return '<div class="form-field"><label class="form-label">' + label + '</label><input id="' + id + '" type="number"' + (step ? ' step="' + step + '"' : '') + ' value="' + (v == null ? '' : v) + '"></div>'; };
+  return '<div class="top-bar"><div class="back-btn" onclick="nav(\'fxEditWorkout\',{id:\'' + w.id + '\'})">←</div>' +
+    '<div class="top-label">' + (ex ? 'Edit Exercise' : 'New Exercise') + '</div></div><div class="pad">' +
+    '<div class="form-field"><label class="form-label">Name</label><input id="fe-name" value="' + esc(f.name) + '" placeholder="e.g. Chin-up"></div>' +
+    '<div class="rp-line" style="margin:-6px 0 12px">Exercises with the same name share their weight and progression across workouts.</div>' +
+    '<div class="form-grid-2"><div class="form-field"><label class="form-label">Muscle group</label><input id="fe-muscle" value="' + esc(f.muscle || '') + '"></div>' +
+    '<div class="form-field"><label class="form-label">Superset (A/B, blank = none)</label><input id="fe-ss" value="' + esc(f.superset || '') + '" maxlength="2"></div></div>' +
+    '<div class="form-grid-3">' + num('fe-sets', 'Sets', f.sets) + num('fe-rmin', 'Rep min', f.repMin) + num('fe-rmax', 'Rep max', f.repMax) + '</div>' +
+    '<div class="form-grid-3">' + num('fe-wt', 'Weight (next)', wt, '0.5') + num('fe-inc', 'Increment', f.increment, '0.5') +
+    '<div class="form-field"><label class="form-label">Unit</label><select id="fe-unit">' + ['kg', 'kg ea', 'lb'].map(function(u){ return '<option' + ((f.unit || 'kg') === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="form-grid-3">' + num('fe-rest', 'Rest, hard sets (s)', f.rest) + num('fe-restl', 'Rest while light (s)', f.restLight) + num('fe-light', 'Light below (kg)', f.lightBelow, '0.5') + '</div>' +
+    '<div class="form-field"><label class="form-label">Form note</label><textarea id="fe-note" rows="3">' + esc(f.note || '') + '</textarea></div>' +
+    '<label class="rp-line" style="display:flex;gap:10px;align-items:center;margin:0 0 14px"><input id="fe-lp" type="checkbox" style="width:auto"' + (f.legPress ? ' checked' : '') + '> Can be swapped for leg press (switch point in 5×5 settings)</label>' +
+    '<button class="save-btn" onclick="fxSaveExercise()">Save Exercise</button>' +
+    (ex ? '<button class="del-btn" onclick="fxDeleteExercise(\'' + ex.id + '\')">Delete this exercise</button>' : '') +
+    '<div style="height:30px"></div></div>';
+}
+function fxSaveExercise() {
+  const st = fxState(), w = fxWorkout(st, ctx.workoutId);
+  if (!w) return;
+  const name = document.getElementById('fe-name').value.trim();
+  if (!name || !fxSlug(name)) { toast('Name required'); return; }
+  const n = function(id, d){ const v = parseFloat(document.getElementById(id).value); return isNaN(v) ? d : v; };
+  const rmin = Math.max(1, Math.round(n('fe-rmin', 5))), rmax = Math.round(n('fe-rmax', rmin));
+  if (rmax < rmin) { toast('Rep max must be ≥ rep min'); return; }
+  const fields = { name: name, muscle: document.getElementById('fe-muscle').value, superset: document.getElementById('fe-ss').value.trim().toUpperCase(),
+    sets: Math.max(1, Math.round(n('fe-sets', 5))), repMin: rmin, repMax: rmax, increment: n('fe-inc', 2.5), unit: document.getElementById('fe-unit').value,
+    rest: Math.round(n('fe-rest', 180)), restLight: Math.round(n('fe-restl', 90)), lightBelow: n('fe-light', 0), note: document.getElementById('fe-note').value,
+    legPress: document.getElementById('fe-lp').checked };
+  const wt = document.getElementById('fe-wt').value;
+  if (wt !== '') fxSetWeight(st, fxSlug(name), round2(parseFloat(wt)));
+  const ex = ctx.id ? w.exercises.find(function(x){ return x.id === ctx.id; }) : null;
+  if (ex) Object.assign(ex, fields); else w.exercises.push(Object.assign({ id: fxUid('x') }, fields));
+  fxSave(st);
+  toast(ex ? 'Saved ✓' : 'Exercise added ✓');
+  nav('fxEditWorkout', { id: w.id });
+}
+function fxDeleteExercise(id) {
+  if (!confirm('Delete this exercise? History is kept.')) return;
+  const st = fxState(), w = fxWorkout(st, ctx.workoutId);
+  w.exercises = w.exercises.filter(function(x){ return x.id !== id; });
+  fxSave(st); toast('Deleted');
+  nav('fxEditWorkout', { id: w.id });
+}
+
 // ═══ INIT ══════════════════════════════════════════════════
 window.addEventListener('online', function(){ online = true; updateSyncDot(); flushQueue().then(function(){ rpSync(); }); });
 window.addEventListener('offline', function(){ online = false; updateSyncDot(); });
@@ -4462,7 +5230,7 @@ if ('serviceWorker' in navigator) {
   runRestore();
   const hadCache = cacheLoad();
   // RP Recomp and Run-Strength live in localStorage, so home can render without waiting on Airtable
-  if (rpActive() || rsActive()) { nav('home'); loadAll(true).then(function(){ if (view === 'home' || view === 'manage') render(); }); return; }
+  if (rpActive() || rsActive() || fxActive()) { nav('home'); loadAll(true).then(function(){ if (view === 'home' || view === 'manage') render(); }); return; }
   if (hadCache) { nav('home'); loadAll(true).then(function(){ if (view === 'home') render(); }); }
   else { await loadAll(); nav('home'); }
 })();

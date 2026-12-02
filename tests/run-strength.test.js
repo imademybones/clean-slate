@@ -14,22 +14,22 @@ const goto = async (page, view) => { await page.evaluate((v) => nav(v), view); }
 const runLog = (o) => Object.assign({ id: Date.parse(o.date), slot: 'run1', phase: 1, planWeek: 1, session: { type: 'intervals', jog: 60, walk: 60, reps: 12 },
   checkpoint: null, completed: 'yes', durationSec: 1440, distanceKm: null, effort: 4, calves: 'fine', notes: '' }, o);
 
-test('v9 data survives the upgrade and RP Recomp is still there', async () => {
+test('v9 data survives the upgrade (to 5×5 Restart) and RP Recomp is still there', async () => {
   const rpLog = { id: 1761000000000, date: '2026-10-20', program: 'rp-recomp-3day', block: 1, week: 2, session: 'A', startedAt: '2026-10-20T07:00:00Z', finishedAt: '2026-10-20T08:00:00Z',
     sets: [{ exercise: 'leg-press', weight: 140, reps: 10, rir: 2, done: true }, { exercise: 'leg-press', weight: 140, reps: 9, rir: 2, done: true }], skipped: [], feedback: null };
   const logsRaw = JSON.stringify([rpLog]);
-  const page = await open('2026-10-25T09:00:00', { seed: {
+  const page = await open('2026-10-25T09:00:00', { activate: false, seed: {
     cleanslate_rp_state: JSON.stringify({ activeProgram: 'rp-recomp-3day', block: 1, week: 2, lastCompletedSession: 'A', lastSessionDate: '2026-10-20', bonusSets: {} }),
     cleanslate_rp_logs: logsRaw, cleanslate_rp_synced: '[1761000000000]', cs3_stats: '{"total":5,"week":1,"weekOf":"2026-10-20"}'
   } });
   const ls = await page.evaluate(() => Object.assign({}, localStorage));
-  assert.equal(ls.cleanslate_schema, '2', 'v9 → v10 → v11 in one go');
+  assert.equal(ls.cleanslate_schema, '3', 'v9 → v10 → v11 → 5×5 in one go');
   assert.ok(JSON.parse(ls.cleanslate_food_lib).meals.length, 'food library seeded');
   assert.equal(ls.cleanslate_rp_logs, logsRaw, 'RP logs untouched');
   assert.equal(ls.cleanslate_rp_synced, '[1761000000000]');
   assert.equal(JSON.parse(ls.cleanslate_premigration_v9).data.cleanslate_rp_logs, logsRaw, 'raw pre-migration copy kept');
-  assert.equal(JSON.parse(ls.cleanslate_rp_state).activeProgram, 'run-strength');
-  assert.match(await page.textContent('.home-title'), /RUN/);
+  assert.equal(JSON.parse(ls.cleanslate_rp_state).activeProgram, '5x5-restart');
+  assert.match(await page.textContent('.home-title'), /5×5/);
   await goto(page, 'history');
   await page.waitForSelector('.hist-row');
   assert.match(await page.textContent('#app'), /RP · Week 2 · Day A/);
