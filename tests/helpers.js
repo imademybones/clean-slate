@@ -68,14 +68,15 @@ async function launch() {
 }
 
 // opts.programme: 'rp' (default – the RP Recomp tests predate v10, where
-// Run-Strength became the default) or 'rs' for a plain fresh install.
+// Run-Strength became the default), 'rs' (fresh install, Run-Strength made
+// active after load) or 'fx' (fresh install, 5×5 Restart – the default).
 // opts.time: fixes the page clock (Playwright clock) before load.
 // opts.seed: { key: value } written to localStorage before the first load only.
 async function newPage(browser, baseUrl, worker, opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
   await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   await ctx.route(/workers\.dev/, worker ? worker.route : (r) => r.abort());
-  const seed = Object.assign({}, opts.programme === 'rs' ? {} : {
+  const seed = Object.assign({}, (opts.programme === 'rs' || opts.programme === 'fx') ? {} : {
     cleanslate_schema: '1', cleanslate_rp_state: JSON.stringify({ activeProgram: 'rp-recomp-3day' })
   }, opts.seed || {});
   await ctx.addInitScript((seed) => {
@@ -92,6 +93,13 @@ async function newPage(browser, baseUrl, worker, opts = {}) {
   await page.goto(baseUrl + '/index.html');
   await page.waitForURL(/clean-slate-v\d+\.html/);
   await page.waitForSelector('.today-card');
+  // The v11 → 5×5 migration makes 5×5 Restart active. Older tests switch back
+  // to the programme they were written for (opts.activate: false keeps it).
+  const id = { rp: 'rp-recomp-3day', rs: 'run-strength', fx: '5x5-restart' }[opts.programme || 'rp'];
+  if (opts.activate !== false && await page.evaluate((id) => RP.activeProgram !== id, id)) {
+    await page.evaluate((id) => { RP.activeProgram = id; rpSave(); nav('home'); }, id);
+    await page.waitForSelector('.today-card');
+  }
   return page;
 }
 
