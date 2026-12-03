@@ -20,7 +20,7 @@ async function doFx(page, opts = {}) {
   const cards = await page.locator('.ex-card').all();
   for (const card of cards) {
     const name = (await card.locator('.ex-exname').textContent()).replace('Leg Press option', '').trim();
-    const rows = await card.locator('.rp-set').all();
+    const rows = await card.locator('.rp-set:not(.fx-wu)').all();
     for (let i = 0; i < rows.length; i++) {
       if (opts.fail && opts.fail.includes(name) && i === rows.length - 1) { await rows[i].locator('input').nth(1).fill('3'); }
       if (opts.weight && opts.weight[name] != null && i === 0) await rows[i].locator('input').nth(0).fill(String(opts.weight[name]));
@@ -76,10 +76,21 @@ test('24 sessions in 8 weeks alternate A / B on Thu, Sat, Tue, 48 h+ apart', asy
   assert.deepEqual(page.errors, []);
 });
 
-test('logging advances the rotation; a missed day never skips a workout; RPE + notes are logged', async () => {
+test('logging advances the rotation; a missed day never skips a workout; warm-ups + notes are logged', async () => {
   const page = await open('2026-12-03T07:00:00');
   const done = await doFx(page, { notes: 'Felt easy, slept 8 h', before: async () => {
-    await page.locator('.ex-card').first().locator('.rp-set').first().locator('input').nth(2).fill('7');
+    const squat = page.locator('.ex-card').first();
+    assert.equal(await squat.locator('.rp-grid-head').textContent(), 'SetkgReps', 'no RPE column');
+    assert.equal(await squat.locator('.rp-set:not(.fx-wu)').first().locator('input').count(), 2);
+    // squat 40: bar, then 30 kg; bench 30: just the bar (30 − 10 is the bar)
+    assert.deepEqual(await squat.locator('.fx-wu .fx-wu-v:nth-child(2)').allTextContents(), ['20 kg · Bar', '30 kg']);
+    assert.deepEqual(await page.locator('.ex-card').nth(1).locator('.fx-wu .fx-wu-v:nth-child(2)').allTextContents(), ['20 kg · Bar']);
+    await squat.locator('.fx-wu .rp-tick').first().click();
+    assert.match(await page.textContent('#fprog'), /^0 of 15 sets/, 'warm-ups are not work sets');
+    // a new working weight moves the second warm-up with it
+    await squat.locator('.rp-set:not(.fx-wu)').first().locator('input').first().fill('45');
+    assert.deepEqual(await squat.locator('.fx-wu .fx-wu-v:nth-child(2)').allTextContents(), ['20 kg · Bar', '35 kg']);
+    await squat.locator('.rp-set:not(.fx-wu)').first().locator('input').first().fill('40');
   } });
   assert.match(done, /Workout A Done/);
   assert.match(done, /all sets completed: yes/);
@@ -90,7 +101,8 @@ test('logging advances the rotation; a missed day never skips a workout; RPE + n
   assert.equal(logs[0].workout, 'A');
   assert.equal(logs[0].allDone, true);
   assert.equal(logs[0].notes, 'Felt easy, slept 8 h');
-  assert.equal(logs[0].exercises[0].sets[0].rpe, 7);
+  assert.equal('rpe' in logs[0].exercises[0].sets[0], false);
+  assert.deepEqual(logs[0].exercises[0].warmups, [{ weight: 20, reps: 5, done: true }, { weight: 30, reps: 5, done: false }]);
   assert.deepEqual(logs[0].exercises.map((e) => e.sets[0].weight), [40, 30, 30]);
   assert.match(await page.textContent('.today-card'), /Workout A – done/);
 
@@ -178,8 +190,11 @@ test('leg press option at 80 kg: choose leg press, enter its first weight; other
   const first = page.locator('.ex-card').first();
   assert.match(await first.textContent(), /First leg press session/);
   assert.equal(await first.locator('.rp-set input').first().inputValue(), '', 'squat kg not converted');
-  await first.locator('.rp-tick').first().click();
-  assert.equal(await first.locator('.rp-set.logged').count(), 0, 'needs a weight first');
+  assert.deepEqual(await first.locator('.fx-wu .fx-wu-v:nth-child(2)').allTextContents(), ['0 kg · Empty sled'], 'second warm-up waits for a weight');
+  await first.locator('.rp-set:not(.fx-wu) .rp-tick').first().click();
+  assert.equal(await first.locator('.rp-set:not(.fx-wu).logged').count(), 0, 'needs a weight first');
+  await first.locator('.rp-set:not(.fx-wu) input').first().fill('100');
+  assert.deepEqual(await first.locator('.fx-wu .fx-wu-v:nth-child(2)').allTextContents(), ['0 kg · Empty sled', '90 kg']);
   const txt = await doFx(page, { weight: { 'Leg Press': 100 } });
   assert.match(txt, /Leg Press105 kg next/);
   assert.match(txt, /Bench Press32.5 kg next/);
