@@ -238,6 +238,9 @@ input:focus,select:focus,textarea:focus { outline:none; border-color:var(--accen
 .rp-line { font-size:12px; color:var(--muted2); line-height:1.55; margin:10px 0 0; }
 .rp-line b { font-weight:500; color:var(--text); }
 .rp-line .sug { color:var(--accent); font-weight:500; }
+.fx-wu .fx-wu-v { text-align:center; font-size:15px; color:var(--muted2); padding:11px 0; }
+.fx-wu .rp-setno { font-size:10px; letter-spacing:.04em; }
+.fx-wu-head { font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); margin:10px 0 4px; }
 .rp-grid-head,.rp-set { display:grid; grid-template-columns:26px 1fr 1fr 1fr 44px; gap:6px; align-items:center; }
 .rp-grid-head { font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin:14px 0 4px; text-align:center; }
 .rp-set { padding:4px 0; }
@@ -4484,7 +4487,17 @@ function importData(input) {
 const FX_LOGS_KEY = 'cleanslate_fx_logs';
 const FX_LIVE_KEY = 'cleanslate_fx_live';
 const FX_BLOCK = 24;   // 8 weeks × 3 sessions, then keep the rotation going
-const FX_WARMUP = '5 min easy bike or walk, then 2–3 lighter sets of the first lift before the work sets';
+const FX_WARMUP = '5 min easy bike or walk. Each lift then has two warm-up sets before its work sets';
+const FX_WARMUP_OLD = '5 min easy bike or walk, then 2–3 lighter sets of the first lift before the work sets';
+const FX_BAR_KG = 20;      // empty Olympic bar
+const FX_WU_REPS = 5;
+// two warm-up sets per lift: the empty bar (empty sled for leg press), then
+// 10 kg under the working weight – left out when that would be the bar or less
+function fxWarmups(e, work) {
+  const bar = e.variant === 'legpress' ? 0 : FX_BAR_KG, out = [{ label: e.variant === 'legpress' ? 'Empty sled' : 'Bar', weight: bar }];
+  if (work != null && work - 10 > bar) out.push({ label: '−10 kg', weight: round2(work - 10) });
+  return out;
+}
 const FX_LP = 'leg-press';
 function fxSlug(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
 function fxEx(id, name, muscle, o) {
@@ -4514,6 +4527,7 @@ function fxState() {
   if (!Array.isArray(out.workouts)) out.workouts = fxDefaultState().workouts;
   if (!Array.isArray(out.days)) out.days = [1, 3, 5];
   if (!Array.isArray(out.adjust)) out.adjust = [];
+  out.workouts.forEach(function(w){ if (w.warmupDesc === FX_WARMUP_OLD) w.warmupDesc = FX_WARMUP; });
   return out;
 }
 function fxSave(st) { st.at = Date.now(); localStorage.setItem(FX_STATE_KEY, JSON.stringify(st)); bkSoon(); }
@@ -4741,7 +4755,7 @@ function vWeekFX() {
 // ═══ SESSION (5×5) ═════════════════════════════════════════
 function fxNewSets(e, weight, target, n) {
   const sets = [];
-  for (let i = 0; i < n; i++) sets.push({ weight: weight == null ? '' : String(weight), reps: String(target), rpe: '', done: false });
+  for (let i = 0; i < n; i++) sets.push({ weight: weight == null ? '' : String(weight), reps: String(target), done: false });
   return sets;
 }
 function fxPlanned(e, lifts) {
@@ -4815,13 +4829,14 @@ function fxExCard(ex, logs, lifts, st) {
     '<button class="fb-opt' + (s.variant === 'legpress' ? ' sel' : '') + '" onclick="fxPickVariant(\'' + ex.id + '\',\'legpress\')">Leg Press</button></div>' +
     (lpOpt ? '<div class="rp-line"><span class="rp-badge opt" style="margin:0 6px 0 0">Leg Press option</span>' + esc(ex.name) + ' has reached ' + sqW + ' kg (switch point ' + st.legPressAt + ' kg) – choose for today.</div>'
       : '<div class="rp-line">Switch to leg press any time form, knees/back or confidence say so.</div>') : '';
-  const grid = 'grid-template-columns:26px 1fr 1fr 1fr 44px';
+  const grid = 'grid-template-columns:26px 1fr 1fr 44px';
+  const wuRows = fxWuRowsHtml(ex.id, e);
   const rows = s.sets.map(function(x, i) {
     const inp = function(field, ph, mode, step) {
       return '<input id="fxi-' + ex.id + '-' + i + '-' + field + '" type="number" inputmode="' + mode + '"' + (step ? ' step="' + step + '"' : '') + ' min="0" placeholder="' + ph + '" value="' + esc(x[field]) + '" oninput="fxIn(\'' + ex.id + '\',' + i + ',\'' + field + '\',this.value)">';
     };
     return '<div class="rp-set' + (x.done ? ' logged' : '') + '" id="fxs-' + ex.id + '-' + i + '" style="' + grid + '"><div class="rp-setno">' + (i + 1) + '</div>' +
-      inp('weight', 'kg', 'decimal', '0.5') + inp('reps', String(p.target), 'numeric') + inp('rpe', 'RPE', 'decimal', '0.5') +
+      inp('weight', 'kg', 'decimal', '0.5') + inp('reps', String(p.target), 'numeric') +
       '<button class="rp-tick" onclick="fxTick(\'' + ex.id + '\',' + i + ')">✓</button></div>';
   }).join('');
   const restSec = fxRest(e, fxNum(s.sets[0] && s.sets[0].weight));
@@ -4834,10 +4849,33 @@ function fxExCard(ex, logs, lifts, st) {
     '<div class="ex-body">' +
     (s.skipped ? '<div class="rp-line">Skipped this session – the weight stays the same.</div>' :
       swap + (e.note ? '<div class="ex-note">' + esc(e.note) + '</div>' : '') + lastHtml + planHtml +
-      '<div class="rp-grid-head" style="' + grid + '"><div>Set</div><div>kg</div><div>Reps</div><div>RPE</div><div></div></div>' + rows) +
+      '<div class="rp-grid-head" style="' + grid + '"><div>Set</div><div>kg</div><div>Reps</div><div></div></div>' +
+      '<div id="fxwu-' + ex.id + '">' + wuRows + '</div><div class="fx-wu-head">Work sets</div>' + rows) +
     '<div class="rp-links">' + (s.skipped ? '<span></span>' : '<button class="rp-link accent" onclick="fxAddSet(\'' + ex.id + '\')">+ Add set</button>') +
     '<button class="rp-link" onclick="fxSkip(\'' + ex.id + '\')">' + (s.skipped ? 'Undo skip' : 'Skip exercise') + '</button></div>' +
     '</div></div>';
+}
+// warm-up rows follow the working weight typed in set 1
+function fxWuRowsHtml(exId, e) {
+  const s = fxLive.ex[exId], done = s.wu || [];
+  return fxWarmups(e, fxNum(s.sets[0] && s.sets[0].weight)).map(function(w, k) {
+    return '<div class="rp-set fx-wu' + (done[k] ? ' logged' : '') + '" id="fxw-' + exId + '-' + k + '" style="grid-template-columns:26px 1fr 1fr 44px"><div class="rp-setno">W' + (k + 1) + '</div>' +
+      '<div class="fx-wu-v">' + w.weight + ' kg' + (k === 0 ? ' · ' + w.label : '') + '</div><div class="fx-wu-v">' + FX_WU_REPS + '</div>' +
+      '<button class="rp-tick" onclick="fxWuTick(\'' + exId + '\',' + k + ')">✓</button></div>';
+  }).join('');
+}
+function fxWuRefresh(exId) {
+  const el = document.getElementById('fxwu-' + exId);
+  if (el) el.innerHTML = fxWuRowsHtml(exId, fxEff(fxDefEx(exId), fxLive.ex[exId].variant, fxState()));
+}
+function fxWuTick(exId, k) {
+  const s = fxLive.ex[exId];
+  s.wu = s.wu || [];
+  s.wu[k] = !s.wu[k];
+  fxLiveSave();
+  const row = document.getElementById('fxw-' + exId + '-' + k);
+  if (row) row.classList.toggle('logged', s.wu[k]);
+  if (s.wu[k]) vibrate(20);
 }
 function fxTotals() {
   let done = 0, total = 0;
@@ -4876,6 +4914,7 @@ function fxIn(exId, i, field, val) {
   }
   sets[i][field] = val;
   fxLiveSave();
+  if (field === 'weight' && i === 0) fxWuRefresh(exId);
 }
 function fxPickVariant(exId, v) {
   const s = fxLive.ex[exId];
@@ -4885,6 +4924,7 @@ function fxPickVariant(exId, v) {
   s.variant = v;
   st.swap = v; fxSave(st);   // remembered as the default for the next session
   s.sets = fxNewSets(e, p.weight, p.target, s.sets.length);
+  s.wu = [];
   fxLiveSave();
   fxRefreshCard(exId);
 }
@@ -4911,7 +4951,7 @@ function fxTick(exId, i) {
 }
 function fxAddSet(exId) {
   const sets = fxLive.ex[exId].sets, prev = sets[sets.length - 1];
-  sets.push({ weight: prev ? prev.weight : '', reps: prev ? prev.reps : '', rpe: '', done: false });
+  sets.push({ weight: prev ? prev.weight : '', reps: prev ? prev.reps : '', done: false });
   fxLiveSave();
   fxRefreshCard(exId);
 }
@@ -4938,7 +4978,8 @@ function fxFinish() {
   const exercises = fxLive.def.exercises.map(function(ex) {
     const s = fxLive.ex[ex.id], e = fxEff(ex, s.variant, st);
     return { id: ex.id, name: e.name, lift: e.lift, variant: s.variant || null, inc: e.increment, repMin: e.repMin, repMax: e.repMax, unit: e.unit, skipped: !!s.skipped,
-      sets: s.sets.map(function(x){ return { weight: rpNum(x.weight, true), reps: rpNum(x.reps), rpe: rpNum(x.rpe, true), done: !s.skipped && x.done && rpNum(x.reps) != null }; }) };
+      warmups: fxWarmups(e, rpNum(s.sets[0] && s.sets[0].weight, true)).map(function(w, k){ return { weight: w.weight, reps: FX_WU_REPS, done: !s.skipped && !!(s.wu && s.wu[k]) }; }),
+      sets: s.sets.map(function(x){ return { weight: rpNum(x.weight, true), reps: rpNum(x.reps), done: !s.skipped && x.done && rpNum(x.reps) != null }; }) };
   });
   const allDone = exercises.every(function(e){ return !e.skipped && e.sets.every(function(x){ return x.done && x.reps >= e.repMin; }); });
   const log = { id: Date.now(), date: fxLive.date || todayKey(), program: FX_ID, workout: fxLive.workout, workoutName: fxLive.def.name, n: fxLogs().length + 1,
